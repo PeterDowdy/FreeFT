@@ -90,7 +90,7 @@ namespace {
 		// Retail small-plate labels: fnt_medium, fill #E6C84B, no hover change, 32 px into the
 		// plate (retail4: r4_encounter_raiders, r4_mp2)
 		auto &font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-		font.draw(canvas, FRect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey()),
+		res::drawText(font, canvas, FRect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey()),
 				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center}, label);
 	}
 
@@ -171,7 +171,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(font, canvas, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
 			  m_warning_box.ok_only ? locale::get("genericGui_error", "Error") :
 									  locale::get("genericGui_warning", "Warning"));
 
@@ -218,7 +218,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 	float total_h = line_h * wrapped.size();
 	float y = text_rect.y() + max(0.0f, (text_rect.height() - total_h) * 0.5f);
 	for(auto &line : wrapped) {
-		font.draw(canvas, FRect(text_rect.x(), y, text_rect.ex(), y + line_h),
+		res::drawText(font, canvas, FRect(text_rect.x(), y, text_rect.ex(), y + line_h),
 				  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, line);
 		y += line_h;
 	}
@@ -348,9 +348,9 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 			for(int dy = -1; dy <= 1; dy++)
 				for(int dx = -1; dx <= 1; dx++)
 					if(dx || dy)
-						font.draw(canvas, rect + float2(dx, dy),
+						res::drawText(font, canvas, rect + float2(dx, dy),
 								  {Color(0, 0, 0), HAlign::center, VAlign::center}, p.text);
-		font.draw(canvas, rect, {col, HAlign::center, VAlign::center}, p.text);
+		res::drawText(font, canvas, rect, {col, HAlign::center, VAlign::center}, p.text);
 	}
 }
 
@@ -386,23 +386,105 @@ void Controller::beginSkilldexSkill(int row_idx) {
 						false);
 }
 
-void Controller::retailSelectMember(int idx, bool modify) {
-	auto *sp = singlePlayerMode();
-	if(!sp || idx < 0 || idx >= sp->pcCount())
-		return;
-	const PlayableCharacter *member = sp->pcAt(idx);
+// --- mp30: the commanded squad, SP and MP ------------------------------------------------------
+int Controller::squadCount() const {
+	if(const auto *sp = singlePlayerMode())
+		return sp->pcCount();
+	const GameClient *client = m_game_mode ? m_game_mode->currentClient() : nullptr;
+	return client ? (int)client->pcs.size() : 0;
+}
+
+const PlayableCharacter *Controller::squadPC(int idx) const {
+	if(const auto *sp = singlePlayerMode())
+		return sp->pcAt(idx);
+	const GameClient *client = m_game_mode ? m_game_mode->currentClient() : nullptr;
+	return client && idx >= 0 && idx < (int)client->pcs.size() ? &client->pcs[idx] : nullptr;
+}
+
+const Actor *Controller::squadActor(int idx) const {
+	const PlayableCharacter *member = squadPC(idx);
 	const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-	if(!act || act->isDead())
+	return act && !act->isDead() && !act->isDying() ? act : nullptr;
+}
+
+int Controller::squadActiveIndex() const {
+	if(const auto *sp = singlePlayerMode())
+		return sp->activePCIndex();
+	int count = squadCount();
+	return count > 0 ? clamp(m_mp_active_pc, 0, count - 1) : 0;
+}
+
+void Controller::squadSelect(int idx) {
+	if(auto *sp = singlePlayerMode())
+		sp->selectPC(idx);
+	else
+		m_mp_active_pc = idx;
+	updatePC();
+}
+
+bool Controller::squadSelectRefused(int idx) const {
+	if(const auto *sp = singlePlayerMode())
+		return sp->combatMode() == CombatMode::itb && idx != sp->activePCIndex();
+	// MP Individual mode (world+0x427 = 1): the unit whose turn it is has the selection bit
+	// (0x509bd0 / 0x50abd0); the others wait for their own turn
+	const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
+	if(!dm || dm->turnBasedMode() != 1)
+		return false;
+	const PlayableCharacter *member = squadPC(idx);
+	return !member || member->entityRef() != dm->activeTurnUnit();
+}
+
+vector<EntityRef> Controller::mpSelectedUnits() const {
+	vector<EntityRef> out;
+	if(singlePlayerMode() || !dynamic_cast<const DeathMatchClient *>(m_game_mode))
+		return out;
+	auto add = [&](int idx) {
+		if(const Actor *act = squadActor(idx); act && !isOneOf(act->ref(), out))
+			out.push_back(act->ref());
+	};
+	add(squadActiveIndex());
+	if(m_command_all_squad) {
+		for(int i = 0; i < squadCount(); i++)
+			add(i);
+	} else {
+		for(int idx : m_selected_pcs)
+			add(idx);
+	}
+	return out;
+}
+
+void Controller::mpFollowTurnUnit() {
+	const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	if(!dm || singlePlayerMode() || dm->turnBasedMode() != 1) {
+		m_mp_followed_turn_unit = EntityRef();
 		return;
-	if(sp->combatMode() == CombatMode::itb && idx != sp->activePCIndex()) {
-		showHudNotification("ITB: finish active soldier's turn first");
+	}
+	EntityRef unit = dm->activeTurnUnit();
+	if(unit == m_mp_followed_turn_unit)
+		return;
+	m_mp_followed_turn_unit = unit;
+	for(int i = 0; i < squadCount(); i++)
+		if(const PlayableCharacter *member = squadPC(i); member && member->entityRef() == unit) {
+			squadSelect(i);
+			m_command_all_squad = false;
+			m_selected_pcs = {i};
+			return;
+		}
+}
+
+void Controller::retailSelectMember(int idx, bool modify) {
+	if(idx < 0 || idx >= squadCount() || !squadActor(idx))
+		return;
+	if(squadSelectRefused(idx)) {
+		showHudNotification(singlePlayerMode() ? "ITB: finish active soldier's turn first" :
+												 "It is not this soldier's turn.");
 		return;
 	}
 	if(modify) { // modSelect: add to / remove from the current selection
 		if(m_command_all_squad) {
 			m_command_all_squad = false;
 			m_selected_pcs.clear();
-			for(int i = 0; i < sp->pcCount(); i++)
+			for(int i = 0; i < squadCount(); i++)
 				m_selected_pcs.push_back(i);
 		}
 		auto it = std::find(m_selected_pcs.begin(), m_selected_pcs.end(), idx);
@@ -413,35 +495,30 @@ void Controller::retailSelectMember(int idx, bool modify) {
 			m_selected_pcs.push_back(idx);
 		}
 		if(!m_selected_pcs.empty() &&
-		   std::find(m_selected_pcs.begin(), m_selected_pcs.end(), sp->activePCIndex()) ==
-			   m_selected_pcs.end()) {
-			sp->selectPC(m_selected_pcs[0]);
-			updatePC();
-		}
+		   std::find(m_selected_pcs.begin(), m_selected_pcs.end(), squadActiveIndex()) ==
+			   m_selected_pcs.end())
+			squadSelect(m_selected_pcs[0]);
 		return;
 	}
-	sp->selectPC(idx);
-	updatePC();
+	squadSelect(idx);
 	m_command_all_squad = false;
 	m_selected_pcs = {idx};
 }
 
 void Controller::retailSelectAll() {
-	auto *sp = singlePlayerMode();
-	if(!sp || sp->pcCount() <= 1)
+	if(squadCount() <= 1)
 		return;
-	if(sp->combatMode() == CombatMode::itb) {
-		showHudNotification("ITB: finish active soldier's turn first");
-		return;
-	}
+	for(int i = 0; i < squadCount(); i++)
+		if(squadActor(i) && squadSelectRefused(i)) {
+			showHudNotification(singlePlayerMode() ? "ITB: finish active soldier's turn first" :
+													 "It is not this soldier's turn.");
+			return;
+		}
 	m_command_all_squad = true;
 	m_selected_pcs.clear();
-	for(int i = 0; i < sp->pcCount(); i++) {
-		const PlayableCharacter *member = sp->pcAt(i);
-		const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-		if(act && !act->isDead())
+	for(int i = 0; i < squadCount(); i++)
+		if(squadActor(i))
 			m_selected_pcs.push_back(i);
-	}
 }
 
 void Controller::retailToggleTurnBased() {
@@ -560,10 +637,9 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	}
 
 	if(int n = numSuffix("select"); n >= 1 && fn.size() == 7) {
-		if(sp) {
-			retailSelectMember(n - 1, false);
-			centerCameraOnPC();
-		}
+		// mp30: MP squads too (retail's selection has no MP test)
+		retailSelectMember(n - 1, false);
+		centerCameraOnPC();
 		return true;
 	}
 	if(int n = numSuffix("modSelect"); n >= 1) {
@@ -697,11 +773,28 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return true;
 	}
 	if(fn == "characterEndTurn/stop") {
+		if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !sp) {
+			// mp30: 0x477a80(0): in TB on our group's turn, command 0x0d for every selected
+			// unit (+0xb2 0x40) of ours; outside TB it stops them
+			for(EntityRef unit : mpSelectedUnits()) {
+				if(!dmc->isTurnBased())
+					m_world->sendOrder(new IdleOrder(), unit);
+				else if(dmc->activeTurnClient() == dmc->currentClientId() && dmc->unitOwnTurn(unit))
+					dmc->sendEndUnitTurn(unit);
+			}
+			return true;
+		}
 		if(sp && !enemy_turn)
 			retailEndCharacterTurn();
 		return true;
 	}
 	if(fn == "squadEndTurn") {
+		if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !sp) {
+			// mp30: 0x477a80(1): command 0x22, the group's turn ends (0x507610)
+			if(dmc->isTurnBased() && dmc->activeTurnClient() == dmc->currentClientId())
+				dmc->sendChatMessage("/endturn");
+			return true;
+		}
 		if(sp && !enemy_turn &&
 		   (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
 			sp->endTurn();
@@ -721,7 +814,9 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 					   act && !act->isDead())
 						m_world->sendOrder(new IdleOrder(), member->entityRef());
 		} else if(actor) {
-			m_world->sendOrder(new IdleOrder(), m_actor_ref);
+			// mp30: every selected unit of the MP squad
+			for(EntityRef unit : mpSelectedUnits())
+				m_world->sendOrder(new IdleOrder(), unit);
 		}
 		return true;
 	}
@@ -771,20 +866,17 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return true;
 	}
 	if(fn == "cycleMembers") {
-		if(!sp)
-			return false; // MP: centre camera
-		if(sp->pcCount() <= 1)
-			return true;
-		if(sp->combatMode() == CombatMode::itb) {
-			showHudNotification("ITB: finish active soldier's turn first");
+		if(squadCount() <= 1)
+			return sp ? true : false; // MP with one soldier: centre camera
+		int count = squadCount(), cur = squadActiveIndex();
+		if(squadSelectRefused((cur + 1) % count) && !squadSelectRefused(cur)) {
+			showHudNotification(sp ? "ITB: finish active soldier's turn first" :
+									 "It is not this soldier's turn.");
 			return true;
 		}
-		int count = sp->pcCount(), cur = sp->activePCIndex();
 		for(int step = 1; step < count; step++) {
 			int idx = (cur + step) % count;
-			const PlayableCharacter *member = sp->pcAt(idx);
-			const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-			if(act && !act->isDead()) {
+			if(squadActor(idx) && !squadSelectRefused(idx)) {
 				retailSelectMember(idx, false);
 				centerCameraOnPC();
 				break;
@@ -793,15 +885,16 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return true;
 	}
 	if(fn == "sentryOff" || fn == "sentryScout" || fn == "sentryOn") {
-		if(!sp)
-			return true;
-		CombatMode cm = sp->combatMode();
-		if(fn == "sentryOn" && (cm == CombatMode::turn_based || cm == CombatMode::itb)) {
-			// help_text: overwatch = "Enter Overwatch Mode (/)" replaces sentry in TB
+		// mp29: the same keys in MP (key handler 0x4734f0 has no MP test for them)
+		if(fn == "sentryOn" && retailSentryCommandsBlocked()) {
+			// help_text: overwatch = "Enter Overwatch Mode (/)" replaces sentry in TB (0x49ec70)
 			if(!blocked())
-				sp->toggleOverwatch();
+				retailOverwatch();
 			return true;
 		}
+		// 0x49eb60: nothing in TB / ITB
+		if(retailSentryCommandsBlocked())
+			return true;
 		// Per-character sentry (catalogue §3.14): applies to the selected soldiers
 		retailSetSentry(fn == "sentryOff" ? 0 : fn == "sentryScout" ? 1 : 2);
 		const char *key = fn == "sentryOff" ? "sentry1" : fn == "sentryScout" ? "sentry2" : "sentry3";
@@ -1015,7 +1108,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 		if(mpm->serverOptions().turn_time_limit > 0) {
 			int secs = (int)std::ceil(mpm->turnTimeRemaining());
 			FRect well = FRect(6.0f, 21.0f, 36.0f, 44.0f) + r.min();
-			font.draw(canvas, well,
+			res::drawText(font, canvas, well,
 					  {secs <= 5 ? Color(255, 80, 60) : Color(60, 248, 0), ColorId::black,
 					   HAlign::center, VAlign::center},
 					  format("%", secs));
@@ -1024,7 +1117,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 	// Retail prints "Your Turn:" (retail_lab/shots/tb1)
 	if(!enemy && !title.empty() && title.back() != ':')
 		title += ":";
-	font.draw(canvas, s_et_title + r.min(),
+	res::drawText(font, canvas, s_et_title + r.min(),
 			  {enemy ? Color(255, 80, 60) : Color(196, 160, 40), ColorId::black, HAlign::center,
 			   VAlign::center},
 			  title);
@@ -1057,7 +1150,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 			canvas.pushViewMatrix();
 			canvas.mulViewMatrix(translation(anchor.x, anchor.y, 0.0f));
 			canvas.mulViewMatrix(scaling(scale));
-			font.draw(canvas, float2(-size.x * 0.5f, -font.lineHeight() * 0.5f),
+			res::drawText(font, canvas, float2(-size.x * 0.5f, -font.lineHeight() * 0.5f),
 					  {col, ColorId::black}, lines[l]);
 			canvas.popViewMatrix();
 		}
@@ -1071,7 +1164,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 		FRect box(tl, tl + ts + float2(6.0f, 4.0f));
 		canvas.setMaterial({});
 		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 0.85f));
-		font.draw(canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
+		res::drawText(font, canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
 	}
 }
 
@@ -1249,7 +1342,7 @@ void Controller::drawTargetWindow(Canvas2D &canvas) const {
 		canvas.addFilledRect(FRect(tl, tl + float2(sil->size2D())));
 	}
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, FRect(r.x() + 68.0f, r.y() + 4.0f, r.x() + 434.0f, r.y() + 28.0f),
+	res::drawText(font, canvas, FRect(r.x() + 68.0f, r.y() + 4.0f, r.x() + 434.0f, r.y() + 28.0f),
 			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center},
 			  combat_text::actorName(target));
 	float2 mp = float2(m_last_mouse_pos);
@@ -1271,12 +1364,12 @@ void Controller::drawTargetWindow(Canvas2D &canvas) const {
 		FRect text_r = left ? FRect(r.x() + 72.0f, y, r.x() + 250.0f, y + 16.0f) :
 							  FRect(r.x() + 252.0f, y, r.x() + 430.0f, y + 16.0f);
 		Color col = hover ? Color(255, 255, 255) : Color(60, 248, 0);
-		font.draw(canvas, text_r, {col, ColorId::black, left ? HAlign::left : HAlign::right,
+		res::drawText(font, canvas, text_r, {col, ColorId::black, left ? HAlign::left : HAlign::right,
 								   VAlign::center},
 				  label);
 	}
 	string hint = locale::helpText("right_target", "Right Click - Set default target location");
-	font.draw(canvas, FRect(r.x() + 68.0f, r.ey() - 34.0f, r.x() + 434.0f, r.ey() - 4.0f),
+	res::drawText(font, canvas, FRect(r.x() + 68.0f, r.ey() - 34.0f, r.x() + 434.0f, r.ey() - 4.0f),
 			  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, hint);
 }
 
@@ -1344,7 +1437,7 @@ void Controller::drawTagPicker(Canvas2D &canvas) const {
 	canvas.addFilledRect(r, FColor(0.0f, 0.0f, 0.0f, 0.95f));
 	canvas.addRect(r, FColor(0.5f, 0.5f, 0.5f, 1.0f));
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, FRect(r.x(), r.y() + 6.0f, r.ex(), r.y() + 30.0f),
+	res::drawText(font, canvas, FRect(r.x(), r.y() + 6.0f, r.ex(), r.y() + 30.0f),
 			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center},
 			  retailText("char_pickTag", "PICK TAG SKILL"));
 	float2 mp = float2(m_last_mouse_pos);
@@ -1358,7 +1451,7 @@ void Controller::drawTagPicker(Canvas2D &canvas) const {
 			canvas.addRect(row, FColor(0.24f, 0.97f, 0.0f, 1.0f));
 		}
 		Color col = tagged ? Color(110, 110, 110) : hover ? Color(255, 255, 255) : Color(60, 248, 0);
-		font.draw(canvas, row + float2(6.0f, 0.0f),
+		res::drawText(font, canvas, row + float2(6.0f, 0.0f),
 				  {col, ColorId::black, HAlign::left, VAlign::center},
 				  stdFormat("%s  %d%%", string(SoldierRPG::skillName(idx)).c_str(),
 							rpg->skills[idx]));

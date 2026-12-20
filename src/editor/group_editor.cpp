@@ -213,12 +213,12 @@ void GroupEditor::drawContents(Canvas2D &out) const {
 
 		for(int n = 0; n < TileGroup::Group::side_count; n++) {
 			out.setViewPos(-center - worldToScreen(TileGroup::Group::s_side_offsets[n] * 9));
-			font.draw(out, float2(0, 0), {ColorId::white},
+			res::drawText(font, out, float2(0, 0), {ColorId::white},
 					  format("%", m_tile_group->groupSurface(m_selected_group_id, n)));
 		}
 
 		out.setViewPos(-center + edit_rect.size() / 2);
-		font.draw(out, float2(0, 0), {ColorId::white},
+		res::drawText(font, out, float2(0, 0), {ColorId::white},
 				  format("setting surface: %", m_selected_surface_id));
 
 		/*
@@ -242,7 +242,7 @@ void GroupEditor::drawContents(Canvas2D &out) const {
 	}
 
 	if(m_current_entry)
-		m_font.draw(out, float2(5, height() - 20), {ColorId::white, ColorId::black},
+		res::drawText(m_font, out, float2(5, height() - 20), {ColorId::white, ColorId::black},
 					format("%", m_current_entry->tile->resourceName()));
 }
 

@@ -374,7 +374,7 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 	auto &small_font = res::getFont("liberation_16");
 	float lh = float(font.lineHeight());
 	auto center = [&](const Font &f, const FRect &r, Color c, const string &t) {
-		f.draw(canvas, r, {c, ColorId::black, HAlign::center, VAlign::center}, t);
+		res::drawText(f, canvas, r, {c, ColorId::black, HAlign::center, VAlign::center}, t);
 	};
 
 	// Squad member column
@@ -413,7 +413,7 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 				}
 				drawItemSprite(canvas, item, c.inset(float2(4.0f)), true);
 				if(int n = cell_count(idx); n > 1)
-					small_font.draw(canvas, FRect(c.x(), c.ey() - 14.0f, c.ex() - 3.0f, c.ey()),
+					res::drawText(small_font, canvas, FRect(c.x(), c.ey() - 14.0f, c.ex() - 3.0f, c.ey()),
 									{s_white, ColorId::black, HAlign::right, VAlign::center}, format("x %", n));
 			}
 		bool more_up = scroll > 0, more_down = (scroll + s_rows) * s_cols < count;
@@ -439,7 +439,7 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 		float y = pic.ey() + 4.0f;
 		auto line = [&](const string &t) {
 			if(y + lh <= crt.ey())
-				font.draw(canvas, float2(crt.x() + 6.0f, y), {s_green, ColorId::black}, t);
+				res::drawText(font, canvas, float2(crt.x() + 6.0f, y), {s_green, ColorId::black}, t);
 			y += lh;
 		};
 		line(game::mpItemName(m_selected));
@@ -461,11 +461,11 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 	// Bottom plate: member cost against the per-character budget, status, < > and BACK
 	FRect plate = map(s_plate);
 	int cost = game::mpSoldierCost(s);
-	font.draw(canvas, float2(plate.x() + 10.0f, plate.y() + 6.0f),
+	res::drawText(font, canvas, float2(plate.x() + 10.0f, plate.y() + 6.0f),
 			  {cost > m_point_budget ? Color(255, 90, 70) : s_yellow, ColorId::black},
 			  format("%: % / % Pts", s.name, cost, m_point_budget));
 	if(!m_status.empty())
-		font.draw(canvas, float2(plate.x() + 10.0f, plate.y() + 8.0f + lh), {s_green, ColorId::black}, m_status);
+		res::drawText(font, canvas, float2(plate.x() + 10.0f, plate.y() + 8.0f + lh), {s_green, ColorId::black}, m_status);
 	FRect back_btn(plate.ex() - 140.0f, plate.ey() - 34.0f, plate.ex() - 10.0f, plate.ey() - 10.0f);
 	FRect prev(plate.x() + 10.0f, plate.ey() - 34.0f, plate.x() + 90.0f, plate.ey() - 10.0f);
 	FRect next(plate.x() + 96.0f, plate.ey() - 34.0f, plate.x() + 176.0f, plate.ey() - 10.0f);

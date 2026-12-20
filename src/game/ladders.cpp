@@ -301,6 +301,32 @@ static void appendPath(vector<int3> &out, const vector<int3> &part) {
 			out.push_back(p);
 }
 
+// Joins (snapped navi ends) may differ in more than one component: split them so every
+// segment is a straight, diagonal or vertical move
+static vector<int3> cleanJoins(const vector<int3> &result) {
+	vector<int3> clean;
+	for(const int3 &p : result) {
+		if(!clean.empty()) {
+			const int3 prev = clean.back();
+			if(p == prev)
+				continue;
+			if(p.xz() != prev.xz()) {
+				MoveVector mv(prev.xz(), p.xz());
+				int comps = (mv.dx ? 1 : 0) + (mv.dy ? 1 : 0) + (mv.ddiag ? 1 : 0);
+				if(comps != 1) {
+					appendWalk(clean, prev, int3(p.x, prev.y, p.z));
+					if(clean.back() == p)
+						continue;
+					clean.back().y = p.y;
+					continue;
+				}
+			}
+		}
+		clean.push_back(p);
+	}
+	return clean;
+}
+
 bool LadderMap::findPath(const NaviMap &navi, vector<int3> &out, const int3 &start,
 						 const int3 &end, int filter_collider) const {
 	const auto &all = links(navi);
@@ -378,32 +404,79 @@ bool LadderMap::findPath(const NaviMap &navi, vector<int3> &out, const int3 &sta
 			return false;
 		appendPath(result, part);
 	}
-	// Joins (snapped navi ends) may differ in more than one component: split them so every
-	// segment is a straight, diagonal or vertical move
-	vector<int3> clean;
-	for(const int3 &p : result) {
-		if(!clean.empty()) {
-			const int3 prev = clean.back();
-			if(p == prev)
-				continue;
-			if(p.xz() != prev.xz()) {
-				MoveVector mv(prev.xz(), p.xz());
-				int comps = (mv.dx ? 1 : 0) + (mv.dy ? 1 : 0) + (mv.ddiag ? 1 : 0);
-				if(comps != 1) {
-					appendWalk(clean, prev, int3(p.x, prev.y, p.z));
-					if(clean.back() == p)
-						continue;
-					clean.back().y = p.y;
-					continue;
-				}
-			}
-		}
-		clean.push_back(p);
-	}
+	vector<int3> clean = cleanJoins(result);
 	if(clean.size() < 2)
 		return false;
 	out = std::move(clean);
 	return true;
+}
+
+static constexpr int l_min_hang_climbing = 0, l_min_hang_standing = 2;
+
+const LadderMap::Link *LadderMap::hangingLink(const NaviMap &navi, const int3 &pos,
+											  bool climbing) const {
+	if(m_columns.empty())
+		return nullptr;
+	// fin25: retail's test is the unit's animation (0x541cf0: Climbup / Climbdown / Climb), not
+	// its height: a climber stopped 1 or 2 above the foot hangs too. A unit not in a climb
+	// animation (a sprite without one) hangs only more than 2 above the foot
+	// (Actor::fixPosition lifts a unit at the foot by up to 2 out of the floor tiles: it stands
+	// there).
+	for(auto &l : links(navi))
+		if(isHangingPos(l, pos, climbing))
+			return &l;
+	return nullptr;
+}
+
+bool LadderMap::isHangingPos(const Link &l, const int3 &pos, bool climbing) {
+	int min_y = climbing ? l_min_hang_climbing : l_min_hang_standing;
+	return pos.x == l.bottom.x && pos.z == l.bottom.z && pos.y > l.bottom.y + min_y &&
+		   (pos.y < l.top.y || (pos.y == l.top.y && pos != l.top));
+}
+
+bool LadderMap::hangingPath(const NaviMap &navi, vector<int3> &out, const int3 &start,
+							const int3 &end, int filter_collider, bool climbing) const {
+	const Link *l = hangingLink(navi, start, climbing);
+	if(!l)
+		return false;
+	auto length = [](const vector<int3> &nodes) {
+		float len = 0.0f;
+		for(int n = 1; n < (int)nodes.size(); n++)
+			len += distance(float3(nodes[n - 1]), float3(nodes[n]));
+		return len;
+	};
+	float best = inf;
+	for(bool up : {true, false}) {
+		vector<int3> nodes = {start};
+		int3 exit = up ? l->top : l->bottom;
+		if(up) {
+			int3 at_top(l->bottom.x, l->top.y, l->bottom.z);
+			if(at_top != start)
+				nodes.push_back(at_top);
+			appendWalk(nodes, at_top, l->top);
+		} else {
+			nodes.push_back(l->bottom);
+		}
+		if(exit != end) {
+			vector<int3> rest;
+			if(!navi.findPath(rest, exit, end, filter_collider) &&
+			   !findPath(navi, rest, exit, end, filter_collider))
+				continue;
+			// the rest starts at a snapped navi position: join it with a straight walk
+			if(!rest.empty() && rest.front() != exit && rest.front().y == exit.y)
+				appendWalk(nodes, exit, rest.front());
+			appendPath(nodes, rest);
+		}
+		if(nodes.size() < 2)
+			continue;
+		nodes = cleanJoins(nodes);
+		float len = length(nodes);
+		if(nodes.size() >= 2 && len < best) {
+			best = len;
+			out = std::move(nodes);
+		}
+	}
+	return best < inf;
 }
 
 bool LadderMap::clickTarget(const NaviMap &navi, int column, const float3 &unit_pos, int3 &out,
@@ -416,6 +489,30 @@ bool LadderMap::clickTarget(const NaviMap &navi, int column, const float3 &unit_
 	going_up = unit_pos.y < float(box.y() + box.ey()) * 0.5f;
 	out = going_up ? l->top : l->bottom;
 	return true;
+}
+
+bool climbCancelledBy(Maybe<OrderTypeId> next) {
+	return !next || isOneOf(*next, OrderTypeId::idle, OrderTypeId::move, OrderTypeId::track,
+							OrderTypeId::interact);
+}
+
+bool climbRefusesOrder(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::attack, OrderTypeId::change_stance);
+}
+
+bool climbRefusesInteract(bool pickup) { return !pickup; }
+
+bool climbRunsAtOnce(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::drop_item, OrderTypeId::equip_item, OrderTypeId::unequip_item);
+}
+
+bool commandClearsSentryTargets(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::move, OrderTypeId::track, OrderTypeId::interact);
+}
+
+bool retailCommandDelayed(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::move, OrderTypeId::track, OrderTypeId::attack,
+				   OrderTypeId::interact, OrderTypeId::change_stance);
 }
 
 }

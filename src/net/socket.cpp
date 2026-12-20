@@ -4,6 +4,7 @@
 #include "net/socket.h"
 
 #include <cstdlib>
+#include <random>
 
 #ifdef _WIN32
 
@@ -59,7 +60,14 @@ void decomposeIp(u32 ip, u8 elems[4]) {
 		elems[3 - n] = (ip >> (n * 8)) & 0xff;
 }
 
-int randomPort() { return 50000 + rand() % 16530; }
+// mp29: a port of its own generator, not std::rand(): the game's rolls (skills, friendly fire,
+// chems) use std::rand(), so a port taken by another process (a bind retry draws again) shifted
+// every roll of the game; two freeft_mp_stress runs with the same --seed then played different
+// games, and a run's result depended on what else was running
+int randomPort() {
+	static std::mt19937 gen(std::random_device{}());
+	return 50000 + int(gen() % 16530u);
+}
 
 static Address s_lobby_server_override;
 

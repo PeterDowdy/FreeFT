@@ -87,7 +87,9 @@ namespace {
 				stats_changed = true;
 			} else if(int skill = skillIndex(name); skill != -1) {
 				int before = rpg.skills[skill];
-				rpg.skills[skill] = clamp(before + delta, 0, retail::skill_cap);
+				// ui24: no clamp: retail adds the Modifiers to the attributes (0x6088d0) and the
+				// skill formula (0x60f320) clamps nothing; only a bought point is capped at 300
+				rpg.skills[skill] = before + delta;
 				out.emplace_back(name, rpg.skills[skill] - before);
 			} else {
 				out.emplace_back(name, delta);

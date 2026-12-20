@@ -66,6 +66,8 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 	if(flags & 8)
 		m_colors.load(sr);
 	m_mp_sneaking = flags & 16;
+	if(flags & 32)
+		sr >> m_command_delay;
 	m_inventory.load(sr);
 }
 
@@ -166,8 +168,15 @@ Actor::Actor(const Proto &proto, ActorInventory &inv)
 }
 
 Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_stance) {
+	copyUnitState(rhs);
+}
+
+// The unit's own state, kept when its sprite changes (armour swap)
+void Actor::copyUnitState(const Actor &rhs) {
 	setPos(rhs.pos());
-	setDirAngle(m_target_angle = rhs.dirAngle());
+	setDirAngle(rhs.dirAngle());
+	m_target_angle = rhs.m_target_angle;
+	m_stance = rhs.m_stance;
 	m_inventory = rhs.m_inventory;
 	m_faction_id = rhs.m_faction_id;
 	m_sound_variation = rhs.m_sound_variation;
@@ -200,6 +209,86 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_colors = rhs.m_colors;
 	// Keep the owning client so the squad member is still found (findPC) after the armour swap
 	m_client_id = rhs.m_client_id;
+	m_last_attacker = rhs.m_last_attacker;
+	m_attacker_dir = rhs.m_attacker_dir;
+	m_kill_counted = rhs.m_kill_counted;
+	m_last_attack_target = rhs.m_last_attack_target;
+	m_attack_hand_restore = rhs.m_attack_hand_restore;
+	m_punch_override = rhs.m_punch_override;
+	m_kick_override = rhs.m_kick_override;
+	m_retail_run = rhs.m_retail_run;
+	m_command_delay = rhs.m_command_delay;
+	initNaturalWeapons();
+}
+
+// fin27: retail changes a unit's armour in place: the armour's slot hook (Armour vtable 0x81bd44
+// +0x178 = 0x5bf690, slot 2) builds the armoured sprite name (0x628980) and sets it on the unit,
+// and the slot change re-sets the unit's current animation by name (0x5546b0 / 0x554b90 call
+// 0x368 = 0x541430 with +0xf8e unless it is Attack). Nothing touches the path, so a walk or a
+// climb goes on. FreeFT changes the sprite by replacing the actor (updateArmour); the
+// replacement takes over here, when World swaps it in: the unit's state as it is now, its
+// running and queued orders (the move with its path, climb, Alt reserve), its AI and its
+// reaction delay, and it plays the same animation with the new sprite.
+// fin27 / fin28: the walk / run / idle / climb animation of `action` for the unit's stance and
+// active weapon (-1 for other actions)
+int Actor::retailAnimIdFor(Action::Type action) const {
+	int anim_id = -1;
+	if(isOneOf(action, Action::climb, Action::climb_up, Action::climb_down)) {
+		anim_id = m_proto.climbAnimId(action);
+		if(anim_id == -1)
+			anim_id = m_proto.climbAnimId(Action::climb);
+	} else if(isOneOf(action, Action::walk, Action::run, Action::idle)) {
+		anim_id = m_proto.animId(action, m_stance, equippedWeaponClass());
+		if(anim_id == -1)
+			anim_id = m_proto.animId(action, m_stance, WeaponClass::unarmed);
+	}
+	return anim_id;
+}
+
+// fin28: taking an item out of a hand slot (0x554b90; also when a put-in 0x5546b0 replaces one)
+// re-sets the current animation by its name (vfunc 0x368 = 0x541430, not while it is "Attack"):
+// the active weapon's variant, from its first frame (0x5df6d0). FreeFT re-picks the walk / run /
+// idle / climb animation and restarts it.
+void Actor::retailReplayAnimation() {
+	if(m_action == Action::attack)
+		return;
+	int anim_id = retailAnimIdFor(m_action);
+	if(anim_id != -1)
+		restartSequence(anim_id);
+}
+
+void Actor::takeOverFrom(Entity &old_entity) {
+	if(old_entity.typeId() != EntityId::actor)
+		return;
+	Actor &old = static_cast<Actor &>(old_entity);
+	copyUnitState(old);
+	m_move_vec = old.m_move_vec;
+	m_internal_order = false;
+
+	// The animation of the old sprite, picked again for the new one (no frame events: the actor
+	// is not in the world yet). fin28: from its first frame, as retail: the armour hook 0x5bf690
+	// sets the new sprite (vfunc 0x10) and the sequence again by name (vfunc 0xc = 0x5e2ab0 ->
+	// 0x5df6d0, which reloads the frame list from the start, +0x135, with a fresh frame timer)
+	Action::Type action = old.m_action;
+	int anim_id = retailAnimIdFor(action);
+	if(anim_id == -1) {
+		action = Action::idle;
+		anim_id = m_proto.animId(action, m_stance, equippedWeaponClass());
+		if(anim_id == -1)
+			anim_id = m_proto.animId(action, m_stance, WeaponClass::unarmed);
+	}
+	if(anim_id != -1) {
+		playSequence(anim_id, false);
+		m_action = action;
+	}
+
+	m_order = std::move(old.m_order);
+	m_following_orders = std::move(old.m_following_orders);
+	m_ai = std::move(old.m_ai);
+	m_aiming_points = std::move(old.m_aiming_points);
+	m_aiming_lines = std::move(old.m_aiming_lines);
+	m_retail_player = old.m_retail_player;
+	m_retail_team = old.m_retail_team;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
@@ -257,6 +346,8 @@ void Actor::save(MemoryStream &sr) const {
 		flags |= 8;
 	if(m_mp_sneaking)
 		flags |= 16;
+	if(m_command_delay > 0.0f)
+		flags |= 32;
 
 	sr.pack(flags, m_stance, m_action);
 	encodeInt(sr, m_hit_points);
@@ -268,6 +359,8 @@ void Actor::save(MemoryStream &sr) const {
 		sr << m_target_angle;
 	if(flags & 8)
 		m_colors.save(sr);
+	if(flags & 32)
+		sr << m_command_delay;
 	m_inventory.save(sr);
 }
 
@@ -547,6 +640,10 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 				list.push_back(source);
 		}
 	}
+	// mp29: the MP server's SentryAI attackers list (0x54c5b3 -> 0x53ef80, the same unit code)
+	if(!sp && !isClient() && source && source != ref() && world())
+		if(GameMode *mode = world()->gameMode())
+			mode->onUnitHit(ref(), source);
 	if(damage > 0.0f && sp) {
 		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
 	}
@@ -734,6 +831,61 @@ bool Actor::setOrder(POrder &&order, bool force) {
 			return false;
 	}
 
+	// fin26: a player's command (retail actor dispatcher 0x5747e0; FreeFT AI orders and the orders
+	// a unit gives itself are not retail commands)
+	if(!force && !m_ai && !m_internal_order) {
+		OrderTypeId type = order->typeId();
+		// Every command first empties the unit's queue (vfunc 0x660 = 0x545a10(1)); the order
+		// running now (retail: the path) goes on until the new one starts
+		emptyCommandQueue();
+		// fin27: a move, pick-up, use or skill / item use (commands 0, 3, 4, 0x16, 0x17) clears the
+		// SentryAI's targets (0x576c8a -> 0x2c4 = 0x53edb0: current target +0x1b9 and the
+		// commanded one +0x1bd, which FreeFT's CTB persistent attack models); an attack sets a new
+		// commanded target (0x2e0); Stop, stances and inventory commands keep them
+		if(commandClearsSentryTargets(type)) {
+			if(auto *sp = SinglePlayerMode::activeInstance())
+				sp->clearSentryTargets(ref());
+			else if(auto *dm = world() ? dynamic_cast<DeathMatchServer *>(world()->gameMode()) :
+										 nullptr)
+				dm->clearCommandedTarget(ref()); // fin28: MP the same
+		}
+		bool delayed = retailCommandDelayed(type);
+		if(isClimbing()) {
+			// fin25: an attack (0x546760) or a stance change (0x5464d0) is refused while the unit
+			// climbs (0x378); fin26: so is a use (command 4, 0x548c40). The climb goes on; the
+			// reaction delay is still rolled (0x57669f follows the refused command too)
+			bool refused = climbRefusesOrder(type);
+			if(type == OrderTypeId::interact) {
+				const auto &io = static_cast<const InteractOrder &>(*order);
+				const Entity *target = refEntity(io.m_target);
+				bool pickup = io.m_mode ? *io.m_mode == InteractionMode::pickup :
+										  target && target->typeId() == EntityId::item;
+				refused = climbRefusesInteract(pickup);
+			}
+			if(refused) {
+				if(type == OrderTypeId::attack)
+					refundAttackCommand(static_cast<const AttackOrder &>(*order));
+				if(delayed && m_command_delay <= 0.0f)
+					rollCommandDelay();
+				return false;
+			}
+		}
+		// fin26: drop / equip / unequip (commands 5 / 6 / 7) run at once and leave the path alone:
+		// a climbing or walking unit goes on (FreeFT stopped the walk / waited for the climb).
+		// fin27: also armour, and also a unit standing still: retail plays no animation for them
+		// (0x557350 / 0x555b50 / 0x555ac0 only re-set the current animation, 0x5546b0 / 0x554b90)
+		if(climbRunsAtOnce(type) && !isDying() && !isDead() && runInventoryCommandNow(*order))
+			return true;
+		// fin26: the reaction delay (0x57669f): a pending one is not rolled again
+		if(delayed && m_command_delay <= 0.0f)
+			rollCommandDelay();
+		if(delayed && m_command_delay > 0.0f) {
+			// queued: the current order goes on until the delay ends (Actor::think)
+			replicate();
+			return ThinkingEntity::setOrder(std::move(order), false);
+		}
+	}
+
 	if(m_order && order->typeId() == m_order->typeId()) {
 		if(order->typeId() == OrderTypeId::change_stance) {
 			ChangeStanceOrder *current_order = static_cast<ChangeStanceOrder *>(m_order.get());
@@ -748,6 +900,149 @@ bool Actor::setOrder(POrder &&order, bool force) {
 		m_order->cancel();
 
 	return ThinkingEntity::setOrder(std::move(order), force);
+}
+
+bool Actor::setInternalOrder(POrder &&order) {
+	if(order)
+		order->m_unit_order = true;
+	bool prev = m_internal_order;
+	m_internal_order = true;
+	bool ret = setOrder(std::move(order));
+	m_internal_order = prev;
+	return ret;
+}
+
+// fin26: retail 0x545a10 frees every queued command. A queued attack command whose AP the click
+// paid (TB / ITB / CTB, fin21) gets them back: retail only charges an attack when it runs
+// (0x54a980).
+void Actor::emptyCommandQueue() {
+	// Retail runs the inventory commands (5 / 6 / 7, container transfers) at once, so they are
+	// never in its queue: FreeFT's waiting inventory orders stay
+	vector<POrder> kept;
+	for(auto &queued : m_following_orders) {
+		if(!queued)
+			continue;
+		if(climbRunsAtOnce(queued->typeId()) || queued->typeId() == OrderTypeId::transfer_item)
+			kept.emplace_back(std::move(queued));
+		else if(queued->typeId() == OrderTypeId::attack)
+			refundAttackCommand(static_cast<const AttackOrder &>(*queued));
+	}
+	m_following_orders = std::move(kept);
+}
+
+// fin26: an attack command dropped before it ran gets back the AP its click paid (SP TB / ITB /
+// CTB: fin21's charge; MP CTB: payCtbAP)
+void Actor::refundAttackCommand(const AttackOrder &attack) {
+	if(isClient() || !attack.m_player_command || attack.m_command_ap)
+		return;
+	if(auto *sp = SinglePlayerMode::activeInstance())
+		sp->refundCommandAttackAP(ref(), commandAttackAPCost(attack));
+	else if(auto *dm = world() ? dynamic_cast<DeathMatchServer *>(world()->gameMode()) : nullptr)
+		dm->refundCtbAttackAP(ref(), attack);
+}
+
+// fin26: r = draw(0, (15 - maxAP) * 0.04 + 0.1) from the world RNG; r > 0.07 delays the command
+// (combat_rules.h retailCommandDelay). maxAP: the unit's stat +0xcae (the soldier sheet's max AP;
+// a unit without one: 10, as the MP CTB default)
+void Actor::rollCommandDelay() {
+	if(!world() || isClient())
+		return;
+	int max_ap = 10;
+	if(const SoldierRPG *sheet = combatSheet())
+		max_ap = sheet->max_ap > 0.0f ? int(sheet->max_ap) : retailDerivedStats(*sheet).max_ap;
+	m_command_delay = retailCommandDelay(max_ap, retailRand15());
+}
+
+bool Actor::holdsFollowingOrders() const {
+	// fin27: the SentryAI's re-attack (the CTB persistent attack) runs the attack directly
+	// (0x53df00 -> vfunc 0x4a0 = 0x54a980), outside the queue: a pending delay does not hold it
+	return m_command_delay > 0.0f && !m_following_orders.empty() &&
+		   !m_following_orders.front()->m_unit_order &&
+		   retailCommandDelayed(m_following_orders.front()->typeId());
+}
+
+// fin26: retail runs drop / equip / unequip at once (commands 5 / 6 / 7: 0x557350, 0x555b50,
+// 0x555ac0; none touches the path), also while the unit climbs or walks. FreeFT applies the item
+// move here, without the order's animation, and the move goes on. fin27: armour too (the
+// replacement actor of updateArmour takes over the move, takeOverFrom), and a unit standing still
+// gets no animation either: retail's slot changes only re-set the current animation by name
+// (0x5546b0 / 0x554b90 -> 0x368 = 0x541430, not during Attack).
+bool Actor::runInventoryCommandNow(const Order &order) {
+	if(order.typeId() == OrderTypeId::drop_item) {
+		const auto &drop = static_cast<const DropItemOrder &>(order);
+		int item_id = m_inventory.find(drop.m_item);
+		if(item_id != -1 && drop.m_count > 0) {
+			int count = min(drop.m_count, m_inventory[item_id].count);
+			m_inventory.remove(item_id, count);
+			addNewEntity<ItemEntity>(pos(), drop.m_item, count);
+		}
+		replicate();
+		return true;
+	}
+	if(order.typeId() == OrderTypeId::equip_item) {
+		const auto &equip = static_cast<const EquipItemOrder &>(order);
+		if(!equip.m_item.isDummy() && equip.m_item.type() == ItemType::armour) {
+			// fin27: the armour slot (0x5546b0, slot 2) runs CanUseItem first; the sprite changes
+			// in place in retail (FreeFT: updateArmour, the replacement keeps the move going)
+			int item_id = m_inventory.find(equip.m_item);
+			if(item_id != -1 && m_inventory.armour() != equip.m_item &&
+			   retailCanUse(equip.m_item, RetailUseParams::not_held) == RetailUseReason::ok) {
+				m_inventory.equip(item_id, 1);
+				updateArmour();
+			}
+			replicate();
+			return true;
+		}
+		int hand = equip.m_hand >= 0 && equip.m_hand < ActorInventory::num_hands ?
+					   equip.m_hand :
+					   m_inventory.activeHand();
+		if(equip.m_item.isDummy()) {
+			if(equip.m_hand >= 0 && equip.m_hand < ActorInventory::num_hands)
+				m_inventory.setActiveHand(equip.m_hand);
+		} else if(int item_id = m_inventory.find(equip.m_item); item_id != -1) {
+			if(equip.m_item.type() == ItemType::ammo) {
+				Weapon weapon = m_inventory.handWeapon(hand);
+				auto loaded = m_inventory.handAmmo(hand);
+				if(!(loaded.item == equip.m_item && loaded.count >= weapon.maxAmmo())) {
+					int count = min(weapon.maxAmmo(), m_inventory[item_id].count);
+					if(count && m_inventory.equipHand(item_id, hand, count))
+						replicateSound(weapon.soundId(WeaponSoundType::reload), pos());
+				}
+			} else if(!(equip.m_item.type() == ItemType::weapon &&
+						m_inventory.handItem(hand) == equip.m_item &&
+						Weapon(equip.m_item).maxAmmo() > 0)) {
+				bool replaces = !m_inventory.handItem(hand).isDummy();
+				if(m_inventory.equipHand(item_id, hand, max(1, equip.m_count)) && replaces)
+					retailReplayAnimation();
+			}
+		}
+		replicate();
+		return true;
+	}
+	if(order.typeId() == OrderTypeId::unequip_item) {
+		const auto &unequip = static_cast<const UnequipItemOrder &>(order);
+		if(unequip.m_item_type == ItemType::armour) {
+			// fin27: 0x555ac0 -> 0x50c: the slot is emptied (0x554b90) at once
+			if(m_inventory.unequip(ItemType::armour) != -1)
+				updateArmour();
+			replicate();
+			return true;
+		}
+		if(unequip.m_item_type == ItemType::weapon || unequip.m_item_type == ItemType::other) {
+			int hand = unequip.m_hand >= 0 && unequip.m_hand < ActorInventory::num_hands ?
+						   unequip.m_hand :
+						   m_inventory.activeHand();
+			bool held = !m_inventory.handItem(hand).isDummy();
+			m_inventory.unequipHand(hand);
+			if(held)
+				retailReplayAnimation();
+		} else {
+			m_inventory.unequip(unequip.m_item_type);
+		}
+		replicate();
+		return true;
+	}
+	return false;
 }
 
 bool Actor::useStimpakFromInventory() { return useStimpakOn(*this); }
@@ -801,6 +1096,17 @@ void Actor::think() {
 		m_leg_cripple_timer = max(0.0f, m_leg_cripple_timer - dt);
 	if(m_stun_timer > 0.0f)
 		m_stun_timer = max(0.0f, m_stun_timer - dt);
+	// fin26: the reaction delay ends (0x56c63a: time past +0x104b): the queue's first command
+	// starts now (0x545a80), replacing the order that was still running
+	if(m_command_delay > 0.0f) {
+		m_command_delay -= dt;
+		if(m_command_delay <= 0.0f) {
+			m_command_delay = 0.0f;
+			if(!m_following_orders.empty() && m_order &&
+			   m_order->typeId() != OrderTypeId::change_stance)
+				m_order->cancel();
+		}
+	}
 	ThinkingEntity::think();
 	m_move_vec = float3(0, 0, 0);
 }
@@ -949,6 +1255,9 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		float step = min(dist, max_step);
 		dist -= step;
 		float walked = min(step, path.length(path_pos));
+		// fin24: a step on the vertical part of a ladder is a climb (0x55ba20 rate 1.0)
+		bool climbing = path.isClimb(path_pos);
+		PathPos prev_path_pos = path_pos;
 		if(path.follow(path_pos, step))
 			has_finished = true;
 
@@ -995,11 +1304,25 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		}
 
 		// fin23: in TB / ITB each step is paid as it is taken (0x55ba20); a step the AP do not
-		// pay for stops the move where it is, and the AP of the steps not taken are kept
-		// (FreeFT: a climb is finished, its steps still paid; a unit left hanging on a ladder
-		// could not path on)
-		if(sp && !isClient() && !sp->payMoveStep(ref(), walked, ap_reserve) && !on_ladder) {
-			fixPosition();
+		// pay for stops the move where it is, and the AP of the steps not taken are kept.
+		// fin24: on a ladder too: 0x55ba20 has no exemption for a climb (its step costs the
+		// climbing rate); the stop 0x55cf90 leaves the unit hanging there and its idle
+		// animation is Climb (0x542ac0). The next move starts from the ladder
+		// (LadderMap::hangingPath).
+		// mp29: the MP server's turn-based games pay the same way (GameMode::payUnitMoveStep)
+		bool step_paid = true;
+		if(!isClient()) {
+			if(sp)
+				step_paid = sp->payMoveStep(ref(), walked, ap_reserve, climbing);
+			else if(GameMode *mode = world() ? world()->gameMode() : nullptr)
+				step_paid = mode->payUnitMoveStep(ref(), walked, ap_reserve, climbing);
+		}
+		if(!step_paid) {
+			path_pos = prev_path_pos;
+			if(on_ladder)
+				setPos(float3(int3(pos() + float3(0.5f, 0.5f, 0.5f))));
+			else
+				fixPosition();
 			return FollowPathResult::out_of_ap;
 		}
 

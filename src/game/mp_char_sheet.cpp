@@ -153,4 +153,37 @@ void MpCharSheet::perkChooserClosed(bool chosen) {
 		m_chooser_off = true;
 }
 
+int2 retailTextPos(const IRect &box, int text_w, int font_h, RetailTextAlign align) {
+	// 0x731bc0 for styles 0..2 (C integer division truncates towards zero)
+	int x = box.x();
+	if(align == RetailTextAlign::right)
+		x += box.width() - text_w;
+	else if(align == RetailTextAlign::center)
+		x += (box.width() - text_w) / 2;
+	int y = box.y() + (box.height() - font_h) / 2;
+	return {x, y};
+}
+
+namespace mp_sheet_layout {
+	int infoPictureBoxWidth(int image_w) {
+		// 0x4bab00: min(image w + 10, 0xaa), at least 0x78 (0x32 without a picture)
+		int lo = image_w >= 1 ? 120 : 50;
+		return max(min(max(image_w, 0) + 10, 170), lo);
+	}
+	IRect infoPictureBox(int image_w) {
+		IRect panel = infoPanel();
+		int w = infoPictureBoxWidth(image_w);
+		return {panel.x() + panel.width() - w, panel.y() + 47, panel.x() + panel.width(), panel.y() + 172};
+	}
+	IRect infoTextBox(int image_w) {
+		IRect panel = infoPanel();
+		int w = panel.width() - infoPictureBoxWidth(image_w) + 5;
+		return {panel.x() + 10, panel.y() + 47, panel.x() + 10 + w, panel.y() + 172};
+	}
+	int2 infoPicturePos(int2 image_size) {
+		IRect box = infoPictureBox(image_size.x);
+		return box.min() + (box.size() - image_size) / 2;
+	}
+}
+
 }

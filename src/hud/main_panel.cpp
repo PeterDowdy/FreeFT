@@ -8,6 +8,7 @@
 
 #include "game/actor.h"
 #include "game/combat_rules.h"
+#include "game/death_match.h"
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
@@ -120,7 +121,6 @@ namespace {
 	};
 
 	static bool s_mp_aimed = false;
-	static int s_mp_ai_stance = 0;
 
 	class HudBayIconButton : public HudClickButton {
 	  public:
@@ -276,6 +276,15 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 			m_hud_ai_stances.push_back(std::move(btn));
 			y += s_hud_stance_size.y + 3.0f;
 		}
+		// mp29: the overwatch button sits where Sentry Off is (0x47f420 moves +0x19b and +0x1a7
+		// to the same spot); the game bar update 0x4803a0 shows it only in TB / ITB
+		// (world+0x427 1 / 2) and the sentry buttons only outside, SP and MP alike
+		m_hud_overwatch = make_shared<HudClickButton>(
+			FRect(float2(767.0f, 45.0f), float2(767.0f, 45.0f) + s_hud_stance_size), 3);
+		m_hud_overwatch->setIcon(HudIcon::overwatch);
+		m_hud_overwatch->setTooltip(
+			locale::helpText("overwatch", "Enter Overwatch Mode (/)").c_str());
+		m_hud_overwatch->setVisible(false, false);
 	}
 
 	// 3 Posture buttons (Stand / Crouch / Prone) on RIGHT at x=799
@@ -322,6 +331,7 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 		attach(b);
 	for(auto &a : m_hud_ai_stances)
 		attach(a);
+	attach(m_hud_overwatch);
 	for(auto &s : m_hud_stances)
 		attach(s);
 	// Attach tooltip overlay last so tooltips always render on top of all buttons
@@ -361,8 +371,11 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		}
 
 		if(isOneOf(source, m_hud_ai_stances)) {
-			s_mp_ai_stance = clamp(source->id(), 0, 2);
 			handleEvent(HudEvent::ai_stance_changed, source->id());
+			return true;
+		}
+		if(source == m_hud_overwatch.get()) {
+			handleEvent(HudEvent::ai_stance_changed, 3); // overwatch (0x47f7c0 -> 0x49ec70)
 			return true;
 		}
 
@@ -633,7 +646,7 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 			out.addRect(badge, m_reload_mode ? FColor(0.32f, 0.94f, 0.38f, 0.92f * alpha()) :
 											   FColor(0.95f, 0.78f, 0.25f, 0.92f * alpha()));
 			const Font &sfont = res::getFont("liberation_16");
-			sfont.draw(out, badge,
+			res::drawText(sfont, out, badge,
 					   {m_reload_mode ? Color(145, 250, 145, (u8)(255 * alpha())) :
 										Color(255, 220, 110, (u8)(255 * alpha())),
 						Color(0, 0, 0, (u8)(255 * alpha())), HAlign::center, VAlign::center},
@@ -706,14 +719,22 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_btn_log->setVisible(true, false);
 
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
-	m_is_tb_mode = sp && sp->combatMode() != CombatMode::real_time;
-	int ai_idx = s_mp_ai_stance;
+	const auto *dm = is_sp || !m_world ? nullptr : dynamic_cast<const DeathMatch *>(m_world->gameMode());
+	m_is_tb_mode = (sp && sp->combatMode() != CombatMode::real_time) || (dm && dm->isTurnBased());
+	int ai_idx = 0;
 	if(sp) // per-character sentry of the selected (active) soldier (catalogue §3.14)
 		ai_idx = clamp((int)sp->sentryMode(sp->activePCIndex()), 0, 2);
+	else if(dm && m_pc_controller) // mp29: the server's SentryAI state of the soldier
+		ai_idx = dm->sentryView(m_pc_controller->pc().entityRef()).mode;
+	// mp29: 0x4803a0 shows the sentry buttons outside TB / ITB, the overwatch button in it
+	bool tb = sp ? (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb) :
+				   dm && dm->isTurnBased();
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
-		m_hud_ai_stances[n]->setVisible(true, false);
+		m_hud_ai_stances[n]->setVisible(!tb, false);
 		m_hud_ai_stances[n]->setEnabled(n == ai_idx);
 	}
+	if(m_hud_overwatch)
+		m_hud_overwatch->setVisible(tb, false);
 
 	const Character *character = m_pc_controller ? &m_pc_controller->pc().character() : nullptr;
 	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;
@@ -760,7 +781,12 @@ void HudMainPanel::onUpdate(double time_diff) {
 				m_max_ap = actor->isDead() ? 0 : 10;
 			}
 		} else {
-			if(!actor->isDead()) {
+			// mp29: the server's AP of the soldier (its state message)
+			auto view = dm ? dm->sentryView(actor->ref()) : DeathMatch::SentryView();
+			if(!actor->isDead() && view.max_ap > 0) {
+				m_cur_ap = max(0, view.ap);
+				m_max_ap = view.max_ap;
+			} else if(!actor->isDead()) {
 				m_cur_ap = 10;
 				m_max_ap = 10;
 			} else {

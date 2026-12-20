@@ -214,7 +214,7 @@ void HudEditBox::onDraw(Canvas2D &out) const {
 
 	int line_height = m_font->lineHeight();
 
-	FRect target_rect = m_font->draw(out, rect() + float2(layer_spacing, 0.0f),
+	FRect target_rect = res::drawText(*m_font, out, rect() + float2(layer_spacing, 0.0f),
 									 {textColor(), textShadowColor(), HAlign::left, VAlign::center},
 									 format("%%", m_label, m_text));
 

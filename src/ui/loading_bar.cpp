@@ -29,7 +29,7 @@ void LoadingBar::draw(Canvas2D &out, int2 pos, Maybe<float> progress) const {
 
 	const char *text = "Loading";
 	FontStyle style{IColor(color), ColorId::black, HAlign::right, VAlign::center};
-	FRect extents = m_font->draw(out, float2(), style, text);
+	FRect extents = res::drawText(*m_font, out, float2(), style, text);
 
 	out.mulViewMatrix(translation(extents.ex() + 8.0f + center.x, 0.0f, 0.0f));
 	out.mulViewMatrix(scaling(scale));

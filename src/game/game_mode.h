@@ -47,6 +47,15 @@ class GameMode {
 	virtual GameModeId typeId() const = 0;
 
 	virtual void onKill(EntityRef target, EntityRef killer) {}
+	// mp29: unit hooks for game modes other than single player (the MP server's SentryAI and
+	// turn-based AP): a hostile hit (SentryAI attackers list, 0x54c5b3 -> 0x53ef80), an attack
+	// that fired (0x54dc40: overwatch disarm) and one step of a move (0x55ba20 step AP; false
+	// stops the move before it)
+	virtual void onUnitHit(EntityRef victim, EntityRef source) {}
+	virtual void onUnitAttackFired(EntityRef unit) {}
+	virtual bool payUnitMoveStep(EntityRef unit, float step_dist, float reserve, bool climb) {
+		return true;
+	}
 
 	const GameClient *currentClient() const { return client(m_current_id); }
 	int currentClientId() const { return m_current_id; }

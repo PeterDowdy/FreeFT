@@ -12,6 +12,7 @@
 #include "sys/config.h"
 #include "sys/gfx_device.h"
 
+#include <fwk/io/file_system.h>
 #include <fwk/vulkan/vulkan_window.h>
 
 using namespace game;
@@ -240,6 +241,12 @@ Ex<int> exMain(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+	// The game reads data/ (and keeps its settings and saves there) relative to the working
+	// directory; start in the executable's directory, so that it also works when started from a
+	// file manager (on macOS that starts programs in the home directory).
+	if(auto exe_path = executablePath(); !exe_path.empty())
+		FilePath::setCurrent(exe_path.parent()).ignore();
+
 	auto result = exMain(argc, argv);
 	if(!result) {
 		result.error().print();

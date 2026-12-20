@@ -3,6 +3,7 @@
 
 #include "game/world.h"
 #include "game/retail_light.h"
+#include "game/combat_rules.h"
 #include "game/actor.h"
 #include "game/brain.h"
 #include "game/turret.h"
@@ -70,6 +71,8 @@ World::World(string map_name, Mode mode)
 World::~World() {}
 
 float World::random() { return frand(); }
+
+int World::retailRand15() { return game::retailRand15(m_retail_rng); }
 
 void World::updateNaviMap(bool full_recompute) {
 	//TODO: what about static entities that are added during the game?
@@ -205,9 +208,14 @@ void World::simulate(double time_diff) {
 		int old_uid = -1;
 
 		if(index != -1) {
-			const Entity *entity = m_entity_map[index].ptr;
-			if(entity)
+			Entity *entity = m_entity_map[index].ptr;
+			if(entity) {
 				old_uid = entity->m_unique_id;
+				// fin27: the replacement takes over what the old entity did meanwhile (an armour
+				// swap keeps the running move, Actor::takeOverFrom)
+				if(pair.first.get())
+					pair.first.get()->takeOverFrom(*entity);
+			}
 			m_entity_map.remove(index);
 		}
 
@@ -493,6 +501,14 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 		const NaviMap *navi_map = naviMapAt(agent->boundingBox(), start, agent_ref.index());
 		if(navi_map) {
 			vector<int3> path;
+			// fin24: a unit hanging on a ladder climbs up or down it first
+			const Actor *actor = dynamic_cast<const Actor *>(agent);
+			bool climbing = actor && actor->isClimbing();
+			if(m_ladders.columnCount() && m_ladders.hangingPath(*navi_map, path, start, end,
+																   agent_ref.index(), climbing)) {
+				out = Path(path);
+				return true;
+			}
 			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is
 			// taken when there is no other way or the way round is much longer
 			if(navi_map->findPath(path, start, end, agent_ref.index())) {
@@ -515,6 +531,16 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 	}
 
 	return false;
+}
+
+bool World::isHangingOnLadder(EntityRef agent_ref) const {
+	const Entity *agent = const_cast<World *>(this)->refEntity(agent_ref);
+	if(!agent || !m_ladders.columnCount())
+		return false;
+	int3 pos = (int3)agent->pos();
+	const NaviMap *navi_map = naviMapAt(agent->boundingBox(), pos, agent_ref.index());
+	const Actor *actor = dynamic_cast<const Actor *>(agent);
+	return navi_map && m_ladders.hangingLink(*navi_map, pos, actor && actor->isClimbing());
 }
 
 Maybe<GameModeId> World::gameModeId() const {

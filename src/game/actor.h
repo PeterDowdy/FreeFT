@@ -148,6 +148,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	using ThinkingEntity::setOrder;
 	bool setOrder(POrder &&, bool force = false) override;
+	// fin26: an order the unit gives itself (an approach move before its attack / use, the CTB
+	// persistent attack): not a player command, so no queue emptying and no reaction delay
+	bool setInternalOrder(POrder &&);
+	// fin26: seconds left of the retail command reaction delay (+0x104b), 0 when none is pending
+	float commandDelay() const { return m_command_delay; }
+	bool holdsFollowingOrders() const override;
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source, float dr_mod,
 				  float armor_bypass = 0.0f);
@@ -167,6 +173,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	Stance stance() const { return m_stance; }
 	Action::Type action() const { return m_action; }
+	// fin25: retail vfunc 0x378 = 0x541cf0: the unit's animation is Climbup, Climbdown or Climb
+	// (on a ladder: climbing or hanging there)
+	bool isClimbing() const {
+		return m_action == Action::climb || m_action == Action::climb_up ||
+			   m_action == Action::climb_down;
+	}
 
 	const ActorInventory &inventory() const { return m_inventory; }
 	void giveItem(const Item &item, int count = 1) { m_inventory.add(item, count); }
@@ -301,6 +313,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void setHitPoints(int hp) { m_hit_points = hp; }
 	void setMaxHitPoints(int max_hp) { m_max_hit_points = max(1, max_hp); }
 	void setBonusAC(int ac) { m_bonus_ac = max(0, ac); }
+	int bonusAC() const { return m_bonus_ac; }
 	int armorClass() const;
 	void onAttackMiss(bool is_pellet = false);
 
@@ -458,6 +471,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// crouching / prone becomes a walk and clears it (0x541430); the actor reset sets 1
 	// (0x56ab49); not saved. FreeFT: MoveOrder sets it to its effective run.
 	bool retailRunFlag() const { return m_retail_run; }
+	// target of the unit's last attack order (set when it starts)
+	EntityRef lastAttackTarget() const { return m_last_attack_target; }
 	void setRetailRunFlag(bool run) { m_retail_run = run; }
 	// The current order is the SentryAI walk-up to a commanded melee target (0x53e58d)
 	bool isSentryWalkUp() const;
@@ -518,6 +533,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void nextFrame() override;
 
 	void updateArmour();
+	void copyUnitState(const Actor &);
+	void takeOverFrom(Entity &old) override;
 
 	void lookAt(const float3 &pos, bool at_once = false);
 
@@ -551,6 +568,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool handleOrder(TrackOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(AttackOrder &, EntityEvent, const EntityEventParams &) override;
 	void retailAttackAlignment(EntityRef target);
+	void retailAttackFired(const AttackOrder &);
+	int retailAnimIdFor(Action::Type) const;
+	void retailReplayAnimation();
 	bool handleOrder(ChangeStanceOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(InteractOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(DropItemOrder &, EntityEvent, const EntityEventParams &) override;
@@ -611,6 +631,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const WeaponProto *m_kick_override = nullptr;
 	SpriteColors m_colors;
 	bool m_retail_run = true;
+	// fin26: retail command reaction delay left (+0x104b, kept as time left; replicated)
+	float m_command_delay = 0.0f;
+	bool m_internal_order = false;
+	void emptyCommandQueue();
+	void refundAttackCommand(const AttackOrder &);
+	void rollCommandDelay();
+	bool runInventoryCommandNow(const Order &);
 };
 
 }

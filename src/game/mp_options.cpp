@@ -172,6 +172,26 @@ const CustomSoldierDef *findPremade(const CustomSoldierDef &def) {
 	return nullptr;
 }
 
+const CustomSoldierDef *premadeSpecialOrigin(const CustomSoldierDef &def) {
+	int special[7];
+	mpCreatorSpecial(def, special);
+	for(const auto &premade : mpPremadePool())
+		if(premade.race == def.race && std::equal(special, special + 7, premade.special))
+			return &premade;
+	return nullptr;
+}
+
+string mpValidPortrait(const CustomSoldierDef &def) {
+	if(!def.portrait.empty()) {
+		if(isRetailPortraitChoice(def, def.portrait))
+			return def.portrait;
+		for(const auto &premade : mpPremadePool())
+			if(premade.portrait == def.portrait)
+				return def.portrait;
+	}
+	return mpDefaultPortrait(def.race, def.actor_proto == "female");
+}
+
 string mpItemCategory(Str item_path) {
 	string path = lowerAscii(item_path);
 	for(const char *prefix : {"entities/items/", "entities/weapons/"})
@@ -588,6 +608,7 @@ void MpGameSetup::sanitize() {
 	time_limit = clamp(time_limit, 0.0f, 7200.0f);
 	score_limit = clamp(score_limit, 0, 1000);
 	point_budget = clamp(point_budget, 500, 100000);
+	turn_based = clamp(turn_based, 0, 2);
 	options.ap_regen = clamp(options.ap_regen, 25, 200);
 	options.num_games = clamp(options.num_games, 1, 100);
 	options.friendly_fire = clamp(options.friendly_fire, 0, 100);

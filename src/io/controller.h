@@ -177,7 +177,8 @@ class Controller {
 	void showHudNotification(string text, float duration = 3.5f, bool log_to_combat = true);
 	// Length of the path the actor would walk to `target` (straight line if no path is found);
 	// retail charges move AP per tile walked (catalogue §3 / combat4).
-	float walkDistance(const game::Actor *actor, const float3 &target) const;
+	// found (optional): false when no path leads there (the length is then the straight line)
+	float walkDistance(const game::Actor *actor, const float3 &target, bool *found = nullptr) const;
 	// fin22: Alt-click move reserve (0x546100 -> item vfunc 0x698): the AP of the unit's active
 	// weapon mode, as the attack click prices it (mode button, aimed-shot surcharge)
 	float moveReserveAP(const game::Actor *actor) const;
@@ -205,6 +206,7 @@ class Controller {
 	void openSaveScreen(bool load);
 	void closeSaveScreen();
 	void handleSaveScreenInput(const InputEvent &);
+	bool handleChrSaveInput(const InputEvent &); // ui26: true while the .chr dialog is open
 	void requestSaveShot();
 	void updateSaveShot(double time_diff);
 	void submitSaveShot(Canvas2D &frame) const;
@@ -311,6 +313,7 @@ class Controller {
 	std::map<string, string> m_locale_strings;
 	mutable int3 m_walk_cache_from = int3(-1), m_walk_cache_to = int3(-1);
 	mutable float m_walk_cache_len = 0.0f;
+	mutable bool m_walk_cache_found = false;
 
 	HubModal m_hub_modal = HubModal::none;
 	int m_charsheet_tab = 0; // 0=PERKS, 1=STATUS, 2=KILLS
@@ -402,6 +405,10 @@ class Controller {
 	void openGeneralPipboy();
 	int m_world_map_page = 0;
 	string m_modal_status;
+	// ui26: the SP sheet SAVE's character file dialog (0x4c4170 saveChar_title) and the
+	// soldier it saves
+	Dynamic<SaveLoadScreen> m_chr_save_screen;
+	string m_chr_save_soldier;
 	bool m_travel_active = false;
 	bool m_travel_encounter_checked = false;
 	float m_travel_progress = 0.0f;
@@ -557,6 +564,23 @@ class Controller {
 	bool handleRetailHotkey(const InputEvent &);
 	void retailSelectMember(int idx, bool modify);
 	void retailSelectAll();
+	// mp30: the squad the player commands: SP the campaign squad, MP the client's own squad
+	// (retail MP squads are commanded like SP ones: selection +0xb2 0x40 of the local player's
+	// units (vfunc 0x480), multi-select, every command for each selected unit)
+	int squadCount() const;
+	const game::PlayableCharacter *squadPC(int idx) const;
+	const game::Actor *squadActor(int idx) const; // living (not dead / dying) or null
+	int squadActiveIndex() const;
+	void squadSelect(int idx);
+	// Individual turn-based (SP ITB, MP Individual): only the active unit may be selected
+	bool squadSelectRefused(int idx) const;
+	// MP: the living selected units (the active one first), the units commands go to
+	vector<game::EntityRef> mpSelectedUnits() const;
+	// MP Individual mode: select the unit whose turn it is when it is ours (0x509bd0 sets its
+	// +0xb2 0x40 bit)
+	void mpFollowTurnUnit();
+	int m_mp_active_pc = 0;
+	game::EntityRef m_mp_followed_turn_unit;
 	void beginSkilldexSkill(int row);
 	void retailEndCharacterTurn();
 	void retailToggleTurnBased();
@@ -564,6 +588,12 @@ class Controller {
 	vector<int> retailSentryTargets() const;
 	void retailSetSentry(int mode); // 0 Off, 1 Defensive, 2 Aggressive
 	void retailCycleSentryThreshold();
+	// mp29: sentry commands do nothing in TB / ITB (0x49eb60); overwatch (0x49ec70); the MP
+	// client's commanded unit; the active soldier's threshold (percent)
+	bool retailSentryCommandsBlocked() const;
+	game::EntityRef mpSentryUnit() const;
+	void retailOverwatch();
+	int activeSentryThreshold() const;
 	// END CMBT (Manual p.18) via SinglePlayerMode::requestEndCombat()
 	void retailRequestEndCombat();
 	// accuracy.zar gauge: the active soldier's sentry accuracy threshold (95/66/33/1 %)

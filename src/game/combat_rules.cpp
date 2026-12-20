@@ -258,6 +258,9 @@ float retailMoveAPPerTile(int stance) {
 	// Prone (FINDINGS R2.10): 2.50 tiles = 3.846 AP, grid path 2.371 = 3.648 AP (= 20/13).
 	if(stance == 0)
 		return 20.0f / 30.0f;
+	// Climbing (fin24, 0x55ba20 factor 1.0 against standing 1.5): 1.5 times the standing cost
+	if(stance == retail_move_climb)
+		return 1.0f;
 	if(stance == 2)
 		return 20.0f / 13.0f;
 	return 20.0f / 17.0f;
@@ -928,6 +931,34 @@ float retailAddAP(float ap, float delta, float max_ap) {
 	return v < 0.05f ? 0.0f : v;
 }
 
+float retailMoveStepCost(float tiles, int stance, bool climb, bool tunnel_rat, int bonus_move) {
+	if(climb)
+		stance = retail_move_climb;
+	else if(stance == 2 && tunnel_rat)
+		stance = 0;
+	float cost = std::max(0.0f, tiles) * retailMoveAPPerTile(stance);
+	if(bonus_move > 0)
+		cost /= 1.0f + 0.2f * float(bonus_move);
+	return cost;
+}
+
+bool retailOverwatchArms(float ap, float max_ap) { return max_ap > 0.0f && ap + 0.01f >= max_ap; }
+
+float retailTurnGroupUnitKey(int perception, float ap, float max_ap) {
+	return max_ap > 0.0f ? float(perception) * (ap / max_ap) : 0.0f;
+}
+
+std::vector<int> retailTurnGroupOrder(const float *keys, int count) {
+	std::vector<int> order(count);
+	for(int i = 0; i < count; i++)
+		order[i] = i;
+	// 0x510a90 / 0x510310: insertion; a group moves in front of every group with a lower key
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return keys[a] > keys[b]; });
+	return order;
+}
+
+int retailLeftoverApAC(float ap) { return ap > 0.0f ? int(ap) : 0; }
+
 RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve) {
 	RetailMoveStep out;
 	out.ap = ap;
@@ -938,6 +969,33 @@ RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float res
 	out.ap = retailAddAP(ap, -step_cost, std::max(max_ap, ap));
 	out.walk = out.ap > 0.0f;
 	return out;
+}
+
+int retailMoveCursorAP(float ap, float move_cost, bool has_path) {
+	if(!has_path)
+		return -1;
+	float cost = move_cost + 0.01f; // 0x809548
+	if(!(cost <= ap))
+		return -1;
+	// __ftol truncates; both values are >= 0 here
+	return int(ap) - int(ap - cost);
+}
+
+float retailCommandDelayMax(int max_ap) { return float(15 - max_ap) * 0.04f + 0.1f; }
+
+float retailCommandDelay(int max_ap, int rand15) {
+	// 0x7084b0 on the x87 stack: min + (max - min) * (rand15 * 3.0518e-5f), compared (x87) with
+	// the float 0.07 and stored as a float
+	double hi = retailCommandDelayMax(max_ap);
+	double r = hi * (double(rand15) * double(3.0518000130541623e-05f));
+	if(!(r > double(retail_world_frame_seconds)))
+		return 0.0f;
+	return float(r);
+}
+
+int retailRand15(unsigned &state) {
+	state = state * 0x343fdu + 0x269ec3u;
+	return int((state >> 16) & 0x7fff);
 }
 
 }

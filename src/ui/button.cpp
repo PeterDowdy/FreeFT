@@ -27,7 +27,7 @@ void Button::drawContents(Canvas2D &out) const {
 	int2 pos = rect_center - m_text_extents.size() / 2 - m_text_extents.min() - int2(1, 1);
 	if(m_mouse_press)
 		pos += int2(2, 2);
-	m_font.draw(out, (float2)pos, {m_is_enabled ? ColorId::white : ColorId::gray, ColorId::black},
+	res::drawText(m_font, out, (float2)pos, {m_is_enabled ? ColorId::white : ColorId::gray, ColorId::black},
 				m_text);
 }
 

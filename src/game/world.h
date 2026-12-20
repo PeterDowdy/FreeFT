@@ -91,10 +91,15 @@ class World {
 	double timeDelta() const { return m_time_delta; }
 	double currentTime() const { return m_current_time; }
 	float random();
+	// fin26: the retail world RNG (0x505b00 -> 0x7084b0 LCG) for the command reaction delay;
+	// deterministic (seeded 1), used by the server / SP only
+	int retailRand15();
 
 	bool findClosestPos(int3 &out, const int3 &source, const IBox &target_box,
 						EntityRef agent) const;
 	bool findPath(Path &out, const int3 &start, const int3 &end, EntityRef agent) const;
+	// fin24: the agent stopped on a ladder (out of AP mid-climb, LadderMap::hangingLink)
+	bool isHangingOnLadder(EntityRef agent) const;
 
 	TileMap &tileMap() { return m_level.tile_map; }
 	const TileMap &tileMap() const { return m_level.tile_map; }
@@ -190,6 +195,7 @@ class World {
 	RetailLightState m_retail_light;
 	double m_retail_light_time = 0.0; // world time since the last fade step
 
+	unsigned m_retail_rng = 1;
 	double m_time_delta;
 	double m_current_time;
 	double m_last_time;

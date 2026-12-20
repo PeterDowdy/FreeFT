@@ -94,6 +94,17 @@ void Actor::retailAttackAlignment(EntityRef target) {
 		sp->retailAlignmentEvent(ref(), target, retail_alignment_attack, true);
 }
 
+// fin28: the rest of 0x54dc40 for a squad unit: overwatch is disarmed by the attack (Twitch
+// Gamer aside, SinglePlayerMode::onRetailAttack)
+void Actor::retailAttackFired(const AttackOrder &order) {
+	if(isClient())
+		return;
+	if(auto *sp = SinglePlayerMode::activeInstance())
+		sp->onRetailAttack(ref(), commandAttackAPCost(order));
+	else if(GameMode *mode = world() ? world()->gameMode() : nullptr)
+		mode->onUnitAttackFired(ref()); // mp29: the MP server (overwatch disarm)
+}
+
 // AP of an attack command as the click charged it (SinglePlayerMode::weaponAPCost)
 float Actor::commandAttackAPCost(const AttackOrder &order) const {
 	auto *sp = SinglePlayerMode::activeInstance();
@@ -241,12 +252,12 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				}
 				POrder move_order(new MoveOrder(dest, order.m_command_run));
 				move_order->setFollowup(POrder(order.clone()));
-				setOrder(std::move(move_order));
+				setInternalOrder(std::move(move_order));
 				return false;
 			}
 			POrder track_order(new TrackOrder(order.m_target, max_range * 0.9f, true));
 			track_order->setFollowup(POrder(order.clone()));
-			setOrder(std::move(track_order));
+			setInternalOrder(std::move(track_order));
 			return false;
 		}
 
@@ -329,6 +340,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 		if(event == EntityEvent::fire) {
 			retailAttackAlignment(order.m_target);
+			retailAttackFired(order);
 			if(mode != AttackMode::single && mode != AttackMode::burst &&
 			   mode != AttackMode::throwing)
 				return true;
@@ -382,6 +394,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 	} else {
 		if(event == EntityEvent::hit) {
 			retailAttackAlignment(order.m_target);
+			retailAttackFired(order);
 			// Without the cells the swing lands but does no damage (FINDINGS R4.11)
 			if(weapon.needAmmo() && !m_inventory.useAmmo(max(1, weapon.proto().ammoUsage(mode))))
 				return true;

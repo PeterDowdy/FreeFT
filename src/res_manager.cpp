@@ -92,48 +92,84 @@ Ex<PVImageView> ResManager::getTexture(Str name, bool font_tex) {
 	return it->value;
 }
 
-// Retail gui/font/fnt_*.png strips (def_style.cfg font_* entries). Row 0 marks glyph cells with
-// magenta pixels; the cells hold characters 32, 33, ... in order. BOS.exe's font builder
-// (0x76fc60) copies each cell starting at its marker column (a transparent column) up to the next
-// marker and skips row 0, so a glyph is (next - marker) wide and its advance is that width.
-Maybe<FontData> makeRetailBitmapFont(Image img) {
+// Retail gui/font/fnt_*.png strips (def_style.cfg font_* entries), built as BOS.exe's style
+// fonts are (ui26; font manager 0x75e740 -> 0x77f2d0, marker scan 0x77f0e0, metrics vtable
+// 0x83699c): row 0 marks glyph cells with magenta pixels. The scan starts at pixel 1: the cell
+// bounds are 0 and x + 1 for each marker at x >= 1, so a glyph runs from the column after its
+// marker up to and including the next marker column (the space, glyph 0, from column 0: one
+// column wider than its cell, the retail word gap). Glyphs are copied with every row, row 0
+// included (it carries ink; its marker pixels are transparent). Characters 32, 33, ... in order.
+// Text width (0x77fcb0) = the sum of (glyph width + the font's spacing) over the characters; a
+// character without a glyph adds nothing (0x77fad0 / 0x77fb50). Drawing (0x77fb50) puts each
+// glyph's full image at the pen and advances by width + spacing. Spacing is 0 for every style
+// font except font_lite (fnt_lite, -1) and font_consoleOutline (fnt_monitor_outline, -2)
+// (0x7314c7..0x731a36). Glyph quads keep width + spacing columns (the dropped column is the
+// transparent marker column) but at least width - 1, so fnt_monitor_outline keeps its ink and
+// only the last character's extent is 1 px wider than retail (retailBitmapTextWidth has it).
+Maybe<FontData> makeRetailBitmapFont(Image img, int spacing) {
 	int2 size = img.size();
 	if(size.x < 2 || size.y < 2)
 		return none;
 	auto px = img.pixels<IColor>();
-	vector<int> marks;
-	for(int x = 0; x < size.x; x++) {
+	auto is_marker = [&](int x) {
 		IColor c = px(int2(x, 0));
-		if(c.r == 255 && c.g == 0 && c.b == 255)
-			marks.push_back(x);
-	}
-	if(marks.size() < 2)
+		return c.r == 255 && c.g == 0 && c.b == 255;
+	};
+	vector<int> bounds = {0};
+	for(int x = 1; x < size.x; x++)
+		if(is_marker(x))
+			bounds.push_back(x + 1);
+	if(bounds.size() < 2)
 		return none;
 	// Glyphs are white with coverage in alpha (fnt_medium / fnt_large carry grey shading);
-	// clear the marker row and the colour of transparent texels so filtering can't bleed.
+	// clear the markers and the colour of transparent texels so filtering can't bleed.
 	for(int y = 0; y < size.y; y++)
 		for(int x = 0; x < size.x; x++) {
 			IColor &c = px(int2(x, y));
-			if(y == 0 || c.a == 0)
+			if((y == 0 && is_marker(x)) || c.a == 0)
 				c = IColor(255, 255, 255, 0);
 		}
 	vector<FontCore::Glyph> glyphs;
-	for(int n = 0; n + 1 < (int)marks.size(); n++) {
+	for(int n = 0; n + 1 < (int)bounds.size(); n++) {
+		int w = bounds[n + 1] - bounds[n];
+		if(w <= 0)
+			continue;
 		FontCore::Glyph g;
 		g.character = 32 + n;
-		int w = marks[n + 1] - marks[n];
-		g.tex_pos = short2(marks[n], 1);
-		g.size = short2(w, size.y - 1);
+		g.tex_pos = short2(bounds[n], 0);
+		g.size = short2(max(1, min(w, max(w + spacing, w - 1))), size.y);
 		g.offset = short2(0, 0);
-		g.x_advance = w;
-		// Retail word gaps are 1 px wider than the space cell (fnt_monitor, r4_tutor_long_text:
-		// "Basic Ranged Combat" letters match, each gap is +1)
-		if(g.character == ' ')
-			g.x_advance++;
+		g.x_advance = w + spacing;
+		glyphs.push_back(g);
+	}
+	// Control characters and 253..255 have no glyph: no width (FreeFT's font would use the
+	// space for them)
+	for(int c = 1; c < 256; c++) {
+		if(c == '\n' || (c >= 32 && c < 32 + (int)bounds.size() - 1))
+			continue;
+		FontCore::Glyph g;
+		g.character = c;
+		g.tex_pos = short2(0, 0);
+		g.size = short2(0, 0);
+		g.offset = short2(0, 0);
+		g.x_advance = 0;
 		glyphs.push_back(g);
 	}
 	FontCore core(glyphs, {}, size, size.y);
 	return FontData{std::move(core), std::move(img)};
+}
+
+int retailFontSpacing(Str file) {
+	return file == "fnt_lite" ? -1 : file == "fnt_monitor_outline" ? -2 : 0;
+}
+
+int retailBitmapTextWidth(const FontCore &core, Str text_utf8) {
+	int width = 0;
+	if(auto text = toUTF32(text_utf8))
+		for(auto c : *text)
+			if(auto it = core.glyphs().find((int)c))
+				width += it->value.x_advance;
+	return width;
 }
 
 // Retail odometer digits (gui/font/spin_large.png 182x22, spin_small.png 112x16): 14 equal
@@ -169,13 +205,13 @@ static Maybe<FontData> loadRetailSpinnerFont(const string &path) {
 	return FontData{std::move(core), std::move(*image)};
 }
 
-static Maybe<FontData> loadRetailBitmapFont(const string &path) {
+static Maybe<FontData> loadRetailBitmapFont(const string &path, int spacing) {
 	if(!access(path))
 		return none;
 	auto image = Image::load(path);
 	if(!image)
 		return none;
-	return makeRetailBitmapFont(std::move(*image));
+	return makeRetailBitmapFont(std::move(*image), spacing);
 }
 
 // FreeFT's TTF font names -> the retail bitmap font with the same role (def_style.cfg:
@@ -211,7 +247,8 @@ const Font &ResManager::getFont(Str name) {
 		if(const char *file = retailFontFile(name)) {
 			string path = format("%gui/font/%.png", m_data_path, file);
 			bool spinner = Str(file).startsWith("spin_");
-			if(auto data = spinner ? loadRetailSpinnerFont(path) : loadRetailBitmapFont(path)) {
+			if(auto data = spinner ? loadRetailSpinnerFont(path) :
+									 loadRetailBitmapFont(path, retailFontSpacing(file))) {
 				auto vk_image = VulkanImage::createAndUpload(**m_device, data->image);
 				if(vk_image) {
 					auto view = VulkanImageView::create(*vk_image);
@@ -390,6 +427,75 @@ PVImageView getGuiTexture(Str name, bool fix_trans) {
 }
 
 const Font &getFont(Str name) { return ResManager::instance().getFont(name); }
+
+template <class TFont> static int textAdvance32(const TFont &font, const string32 &text) {
+	// evalExtents measures every glyph but the last by its advance (+ kerning) and a space by
+	// its advance, so text + " " less " " is the advance of the text (no kerning before a
+	// space in FreeFT's fonts)
+	if(text.empty())
+		return 0;
+	string32 spaced = text;
+	spaced.push_back(U' ');
+	return font.evalExtents(spaced).ex() - font.evalExtents(string32(U" ")).ex();
+}
+
+int textAdvance(const FontCore &core, Str text) {
+	auto text32 = toUTF32(text);
+	return text32 ? textAdvance32(core, *text32) : 0;
+}
+
+int textAdvance(const Font &font, Str text) {
+	auto text32 = toUTF32(text);
+	return text32 ? textAdvance32(font, *text32) : 0;
+}
+
+float retailCentre(float box_x, float box_w, float text_w) {
+	return box_x + std::trunc((box_w - text_w) / 2.0f);
+}
+
+float2 retailTextOrigin(const FRect &box, int advance_w, const IRect &ext, HAlign halign,
+						VAlign valign) {
+	float x = box.x(), y = box.y();
+	if(halign == HAlign::center)
+		x = retailCentre(box.x(), box.width(), float(advance_w));
+	else if(halign == HAlign::right)
+		x = box.ex() - float(advance_w);
+	if(valign == VAlign::center)
+		y += std::trunc((box.height() - float(ext.height())) / 2.0f) - float(ext.y());
+	else if(valign == VAlign::bottom)
+		y = box.ey() - float(ext.ey());
+	return {x, y};
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const FRect &box, const FontStyle &style,
+			   const string32 &text) {
+	if((style.halign == HAlign::left && style.valign == VAlign::top) ||
+	   std::find(text.begin(), text.end(), U'\n') != text.end())
+		return font.draw(out, box, style, text);
+	float2 pos = retailTextOrigin(box, textAdvance32(font, text), font.evalExtents(text),
+								  style.halign, style.valign);
+	FontStyle left_top = style;
+	left_top.halign = HAlign::left;
+	left_top.valign = VAlign::top;
+	return font.draw(out, FRect(pos, pos), left_top, text);
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const float2 &pos, const FontStyle &style,
+			   const string32 &text) {
+	return drawText(font, out, FRect(pos, pos), style, text);
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const FRect &box, const FontStyle &style,
+			   Str text) {
+	auto text32 = toUTF32(text);
+	return text32 ? drawText(font, out, box, style, *text32) : FRect();
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const float2 &pos, const FontStyle &style,
+			   Str text) {
+	return drawText(font, out, FRect(pos, pos), style, text);
+}
+
 bool retailFonts() { return ResManager::instance().retailFontsActive(); }
 float textScale(float ttf_scale) { return retailFonts() ? 1.0f : ttf_scale; }
 const game::Tile &getTile(Str name) { return ResManager::instance().getTile(name); }

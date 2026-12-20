@@ -206,23 +206,18 @@ int DeathMatchServer::killXPPool(int client_id) const {
 
 bool DeathMatchServer::chargeMpAP(int client_id, Actor &actor, float cost, bool long_action) {
 	float *left = nullptr;
-	if(m_turn_based) {
-		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
-			return false;
-		auto it = m_client_turn_ap.find(client_id);
-		left = it != m_client_turn_ap.end() ? &it->second :
-											  &(m_client_turn_ap[client_id] = max_turn_ap);
-	} else {
-		auto it = m_ctb_ap.find(actor.ref());
-		if(it == m_ctb_ap.end()) {
-			const SoldierRPG *sheet = actor.combatSheet();
-			float max_ap = sheet ? float(max(1, retailDerivedStats(*sheet).max_ap)) : 10.0f;
-			it = m_ctb_ap.emplace(actor.ref(), max_ap).first;
-		}
-		left = &it->second;
-	}
+	if(m_turn_based && ((m_active_turn_client >= 0 && client_id != m_active_turn_client) ||
+						!unitOwnTurn(actor.ref())))
+		return false;
+	// mp29: the soldier's own AP in TB too (retail TB uses the characters' real AP)
+	left = &unitAPSlot(actor);
 	if(long_action) {
+		// 0x5705f4: a long skill the AP do not cover takes them all and, in TB, ends the
+		// unit's turn (0x5072c0)
+		bool short_ap = *left + 0.001f < cost;
 		*left = retailLongSkillAPAfter(*left, cost);
+		if(m_turn_based && short_ap)
+			endUnitTurn(actor.ref());
 		return true;
 	}
 	if(*left + 0.001f < cost) {
@@ -581,18 +576,22 @@ bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, 
 	retailPerkSkillBonus(perk, kd);
 	for(int k = 0; k < retail::num_skills; k++)
 		if(kd[k])
-			rpg.skills[k] = clamp(rpg.skills[k] + kd[k], 0, retail::skill_cap);
-	int *gain = perk == "Gain Strength"		 ? &rpg.str :
-				perk == "Gain Perception"	 ? &rpg.per :
-				perk == "Gain Endurance"	 ? &rpg.end :
-				perk == "Gain Charisma"		 ? &rpg.cha :
-				perk == "Gain Intelligence" ? &rpg.intel :
-				perk == "Gain Agility"		 ? &rpg.agi :
-				perk == "Gain Luck"			 ? &rpg.lck :
-				perk == "Death Sense"		 ? &rpg.per :
-											   nullptr;
-	if(gain) {
-		*gain = min(*gain + (perk == "Death Sense" ? 2 : 1), CustomSoldierDef::kMaxSpecial);
+			rpg.skills[k] += kd[k]; // ui24: 0x60f320 does not clamp
+	static const char *gain_perks[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
+										"Gain Charisma", "Gain Intelligence", "Gain Agility",
+										"Gain Luck"};
+	int gain_idx = perk == "Death Sense" ? 1 : -1;
+	for(int i = 0; i < 7; i++)
+		if(perk == gain_perks[i])
+			gain_idx = i;
+	if(gain_idx >= 0) {
+		// ui27: the perk raises the base; the current value follows (+ traits, clamped to
+		// racial max + 2, 0x6088d0)
+		int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+		def.base_special[gain_idx] += perk == "Death Sense" ? 2 : 1;
+		int cur[7];
+		soldierCurrentSpecial(def, cur);
+		*stats[gain_idx] = cur[gain_idx];
 		retailRebaseSkills(rpg, old_special);
 	}
 	if(perk == "Tag!") {
@@ -603,7 +602,7 @@ bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, 
 			if(!isOneOf(k, rpg.tag_skills))
 				best = k;
 		if(best != -1) {
-			rpg.skills[best] = min(retail::skill_cap, rpg.skills[best] + 20);
+			rpg.skills[best] += retail::tag_bonus;
 			rpg.tag_skills.push_back(best);
 		}
 	}
@@ -660,7 +659,7 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 	PCIndex tidx = findPC(thief_ref);
 	Actor *thief = m_world.refEntity<Actor>(thief_ref);
 	Actor *victim = m_world.refEntity<Actor>(victim_ref);
-	// 0x55998c / 0x55999f: the thief alive (and not climbing); a living victim
+	// 0x55998c: the thief alive (0x55999f climbing: after the AP, below); a living victim
 	if(tidx.client_id != client_id || !thief || !victim || thief == victim || thief->isDead() ||
 	   thief->isDying() || victim->isDead() || victim->isDying())
 		return "";
@@ -685,6 +684,9 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 		return "";
 	// 0x5753c5: the "steal" AP, paid for every move
 	if(!chargeMpSkillAP(client_id, *thief, int(SkillId::steal)))
+		return "";
+	// fin27: 0x559920 refuses a climbing thief (0x378) after the AP were paid
+	if(thief->isClimbing())
 		return "";
 	Item item = stale ? Item() : src[inv_idx].item;
 	count = stale ? 0 : clamp(count, 1, src[inv_idx].count);

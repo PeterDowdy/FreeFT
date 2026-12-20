@@ -8,7 +8,7 @@
 namespace hud {
 
 DEFINE_ENUM(HudIcon, stance_stand, stance_crouch, stance_prone, down_arrow, up_arrow, left_arrow,
-			right_arrow, close, sentry_aggressive, sentry_defensive, sentry_passive);
+			right_arrow, close, sentry_aggressive, sentry_defensive, sentry_passive, overwatch);
 
 DEFINE_ENUM(HudButtonStyle, normal, small);
 

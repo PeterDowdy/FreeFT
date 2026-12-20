@@ -209,7 +209,12 @@ constexpr double retail_fast_tb_pace = 1.45 / 7.7;
 // AP per retail tile moved: standing walk or run 20/30, crouched 20/17, prone crawl 20/13
 // (FINDINGS §10, R2.10). AP stay fractional (retail stores AP as a float and the LED bar shows
 // floor(AP)).
-float retailMoveAPPerTile(int stance /*0 stand, 1 crouch, 2 prone*/);
+float retailMoveAPPerTile(int stance /*0 stand, 1 crouch, 2 prone, 3 climbing*/);
+// fin24: 0x55ba20's TB / ITB step cost is dist / ((stat +0xda6 * 0.2 + 1) * f) with f picked in
+// this order: climbing (vfunc 0x378 = 0x541cf0: animation Climbup / Climbdown / Climb) 1.0, run
+// 1.5, Crouch (0x3a8) 0.85, Prone (0x3ac) 0.65, else 1.5 (0x824cd8..0x824ce8). A climb step costs
+// 1.5 times a standing one whatever the stance: 1 AP per tile (FreeFT stance 3).
+constexpr int retail_move_climb = 3;
 // Length of the grid path between two points (FINDINGS R2.10: moves are measured along
 // straight + 45-degree diagonal segments, not the Euclidean distance): with dx, dz the axis
 // distances, max - min + sqrt(2) * min. Same units as the input (FreeFT world units).
@@ -421,6 +426,29 @@ inline float aiCommunicateRadiusTiles(int communicate) {
 inline bool aiPassesTurn(float top_weight, int move_priority) {
 	return !(top_weight > 0.5f) && move_priority < 7;
 }
+// fin24: BaseAI think 0x5128f0 on the unit's own TB / ITB turn (vfunc 0x7fc), before anything
+// else: AP (vfunc 0x5a0) below 1.0 ends the turn (0x513490). AP equal to those of the last think
+// (+0x209) end it too, unless the unit was busy (+0x20d: an action or move running), which may
+// wait up to 10 thinks (+0x229 < 11) with no AP change; a change resets the count. A busy unit
+// thinks again 0.33 s later (0x80a6dc), an idle one the next frame. FreeFT: `busy` = the unit
+// has an order running or queued at this think.
+struct AITurnProgress {
+	float last_ap = -1.0f; // +0x209
+	int still = 0;		   // +0x229
+};
+inline bool aiTurnContinues(AITurnProgress &p, float ap, bool busy) {
+	if(ap < 1.0f)
+		return false;
+	if(p.last_ap == ap) {
+		if(!busy || ++p.still >= 11)
+			return false;
+	} else {
+		p.still = 0;
+	}
+	p.last_ap = ap;
+	return true;
+}
+constexpr float ai_tb_busy_think_seconds = 0.33f;
 // Retail Recoil rule (0x54bec0): damage > max_hp / 10 (integer) or the unit is idle
 inline bool retailRecoils(int damage, int max_hp, bool idle) {
 	return damage > 0 && (damage > max_hp / 10 || idle);
@@ -842,6 +870,9 @@ inline bool aiReactionFireArms(bool attack_ready, float ap, float max_ap) {
 // only flag 0x10.
 AIAttackMove aiAttackMoveFlags(AITactic tactic, float weapon_range, float dist, int flags,
 							   bool can_hit, int chance, bool reposition, float roll);
+// fin28: 0x54dc40, Twitch Gamer (perk 98, +0xf22): the world-RNG draw (rand15) * 3.0518e-5
+// (0x808bb0) below 0.02 (0x7fd940), outside MP, keeps overwatch armed and makes the attack free
+inline bool retailTwitchGamerKeeps(float rand15) { return rand15 * 3.0518e-5f < 0.02f; }
 enum class AiReactionFire { disarm, hold, fire };
 AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
 								  bool can_use, bool target_ok, int attack_flags);
@@ -880,5 +911,52 @@ struct RetailMoveStep {
 	float ap = 0.0f;  // the AP after the step
 };
 RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve);
+// mp29: the AP of a step of `tiles` (0x55ba20, SP and MP alike): the stance's AP per tile
+// (0 stand, 1 crouch, 2 prone), the climbing factor on a ladder before any stance, Tunnel Rat
+// walks prone at the standing rate, Bonus Move: 20 % further per AP per rank
+float retailMoveStepCost(float tiles, int stance, bool climb, bool tunnel_rat, int bonus_move);
+// mp29: the overwatch command (dispatcher 0x576819) arms only with AP / max AP (vfunc 0x5a4)
+// at 1.0 (log_overwatchRequiresAP otherwise)
+bool retailOverwatchArms(float ap, float max_ap);
+// mp30: one unit's share of a turn group's key (0x50b160: the mean over the group's units of
+// current PE (stats block +0xd) x AP / max AP (vfunc 0x5a4))
+float retailTurnGroupUnitKey(int perception, float ap, float max_ap);
+// mp30: the order the turn groups play in (0x510a90 at TB start, 0x510310 at each round's end):
+// highest key first, equal keys in their previous order (MSVC std::sort below 17 groups is an
+// insertion sort, which keeps them; above, its introsort part does not, FreeFT keeps them too)
+std::vector<int> retailTurnGroupOrder(const float *keys, int count);
+// mp30: the leftover AP a unit keeps as AC when its turn ends (0x814 = 0x57d910: +0x95d =
+// ftol(AP), truncated; cleared by 0x810 when its group's next turn starts)
+int retailLeftoverApAC(float ap);
+
+// fin25: the TB / ITB move cursor's AP number (WGameWorld 0x4a2840 -> 0x4a2b70 -> actor vfunc
+// 0x458 = 0x55aff0). 0x55aff0 builds a path to the cursor point and prices its whole length
+// with ONE factor picked from the unit's state now: climbing (0x378, Climbup / Climbdown /
+// Climb) 1.0, Crouch 0.85, Prone 0.65, else 1.5 (no run factor; doubled while prone when
+// +0xebe is set): cost = length / ((stat +0xda6 * 0.2 + 1) * f) + 0.01. No Alt reserve is
+// counted. It returns -1 when cost > AP (no number; the cursor's +0x1d9 "reachable" flag is
+// cleared) or there is no path, else int(AP) - int(AP - cost): the whole AP the move uses up
+// (the number is drawn when > 0). `move_cost` is the path's AP at that factor
+// (SinglePlayerMode::movementAPCost with climb = the unit's isClimbing()). fin26: `has_path`
+// false (no path to the point) gives -1 whatever the cost, where FreeFT showed the straight line's.
+int retailMoveCursorAP(float ap, float move_cost, bool has_path = true);
+
+// fin26: the reaction delay before a new command runs (actor dispatcher 0x5747e0, label
+// 0x57669f, after commands 0 move, 2 attack, 3 pick up, 4 use, 8 / 9 / 10 stances (8 / 9 only
+// when the stance is allowed), 0x16, 0x17). When no delay is pending (+0x104b <= 0):
+//   r = draw(0, (15 - maxAP) * 0.04 + 0.1)   (0x80a724, 0x7ff0c8; maxAP = int stat +0xcae)
+// with the world's RNG (0x505b00 -> 0x7084b0: x = x * 0x343fd + 0x269ec3, rand15 = x >> 16 &
+// 0x7fff, draw = min + (max - min) * rand15 * 3.0518e-5 (0x808bb0)). r > 0.07 (world+0x2c1, the
+// constant world frame) sets +0x104b = world time + r; otherwise the queue's first command runs
+// at once (0x545a80). A pending delay is not rolled again: the new command waits for it. The
+// actor's frame update (0x56c63a) runs the queue's first command when the time is past +0x104b;
+// a finished command never starts the next one while a delay is pending (0x542feb). Stop
+// (command 1) and the inventory commands (5 drop, 6 equip, 7 unequip) run at once and leave a
+// pending delay as it is. Returns the delay in seconds, 0 = at once.
+constexpr float retail_world_frame_seconds = 0.07f; // world+0x2c1 (set to 0x3d8f5c29 at 0x504701)
+float retailCommandDelayMax(int max_ap);
+float retailCommandDelay(int max_ap, int rand15);
+// One step of the retail LCG (0x7084b0): returns rand15 (0 .. 32767)
+int retailRand15(unsigned &state);
 
 }

@@ -79,12 +79,14 @@ namespace {
 						Color color, Color shadow, const string &text) {
 		if(text.empty())
 			return;
-		float2 size(font.evalExtents(text).size());
-		float x = align == Align::left ? 0.0f : align == Align::right ? -size.x : -size.x * 0.5f;
+		// ui27: retail centring (truncated) on the text's advance
+		float w = float(res::textAdvance(font, text));
+		float x = align == Align::left ? 0.0f : align == Align::right ? -w : res::retailCentre(0.0f, 0.0f, w);
 		out.pushViewMatrix();
 		out.mulViewMatrix(translation(anchor.x, anchor.y, 0.0f));
 		out.mulViewMatrix(scaling(scale));
-		font.draw(out, float2(x, -font.lineHeight() * 0.5f), {color, shadow}, text);
+		res::drawText(font, out, float2(x, res::retailCentre(0.0f, 0.0f, float(font.lineHeight()))),
+					  {color, shadow}, text);
 		out.popViewMatrix();
 	}
 }

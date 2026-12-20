@@ -32,6 +32,9 @@ static bool verifyFTPath(string path) { return access(FilePath(path) / "core"); 
 
 #include <shlobj.h>
 #include <windows.h>
+// wingdi.h defines ERROR
+#undef ERROR
+#define ERROR FWK_ERROR
 
 static int toUnicode(Str src, Span<WCHAR> dst) {
 	int result =

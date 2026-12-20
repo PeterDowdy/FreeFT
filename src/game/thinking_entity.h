@@ -62,6 +62,9 @@ class ThinkingEntity : public Entity {
 	float estimateHitChance(const Weapon &weapon, const FBox &bbox);
 
 	Maybe<OrderTypeId> currentOrder() const;
+	bool hasPendingOrders() const { return !m_following_orders.empty(); }
+	// fin25: type of the first order waiting to start, if any
+	Maybe<OrderTypeId> pendingOrderType() const;
 
 	virtual bool canSee(EntityRef ref, bool simple_test = false) = 0;
 
@@ -93,6 +96,9 @@ class ThinkingEntity : public Entity {
 
 	void handleOrder(EntityEvent, const EntityEventParams &params = EntityEventParams{});
 	bool failOrder() const;
+	// fin26: true while the first waiting order may not start yet (Actor: the retail command
+	// reaction delay, +0x104b); the unit idles when its current order ends meanwhile
+	virtual bool holdsFollowingOrders() const { return false; }
 
 	POrder m_order;
 	vector<POrder> m_following_orders;

@@ -79,7 +79,7 @@ void HudLayer::onDraw(Canvas2D &out) const {
 
 	if(!m_title.empty()) {
 		FRect font_rect = rect.inset(float2(spacing, layer_spacing));
-		m_big_font->draw(out, font_rect, {titleColor(), titleShadowColor()}, m_title);
+		res::drawText(*m_big_font, out, font_rect, {titleColor(), titleShadowColor()}, m_title);
 	}
 }
 

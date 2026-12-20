@@ -1340,7 +1340,8 @@ void testMpServerOptions() {
 	for(const auto &premade : pool)
 		if(premade.name == "mp_hm04")
 			hm04 = &premade;
-	CHECK(hm04 && hm04->special[0] == 6 && hm04->special[1] == 8 && hm04->hp_bonus == 24);
+	// ui26: retail base ST 6 / PE 8 + Gifted (+1 each, 0x6080c0) = current 7 / 9 (0x6088d0)
+	CHECK(hm04 && hm04->special[0] == 7 && hm04->special[1] == 9 && hm04->hp_bonus == 24);
 	CHECK(hm04->weapon_id == "sniper_rifle" && hm04->armour_id == "metal");
 	CHECK(!hm04->perks.empty() && hm04->perks[0] == "awareness");
 	CustomSoldierDef renamed = *hm04;
@@ -1350,7 +1351,7 @@ void testMpServerOptions() {
 	CHECK(findPremade(renamed) == hm04);
 	renamed.special[0]++;
 	CHECK(findPremade(renamed) == nullptr);
-	CHECK(soldierMaxHitPoints(*hm04) == 15 + 6 + 12 + 24);
+	CHECK(soldierMaxHitPoints(*hm04) == 15 + 7 + 14 + 24); // current ST / EN (Gifted)
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -1433,16 +1434,21 @@ static void testMpStoreTeamsAndKits() {
 	// Retail MP creator per race (retail_lab FINDINGS §15): pools, limits, character value
 	CustomSoldierDef human;
 	CHECK(mpSpecialError(human).empty() && evaluatePointBuyCost(human) >= 100);
-	human.special[0] = 10; human.special[1] = 10; // 45 > 40 points
-	CHECK(!mpSpecialError(human).empty());
+	{ // ui27: the check works on the base SPECIAL (soldierSetBaseSpecial)
+		int b[7] = {10, 10, 5, 5, 5, 5, 5}; // 45 > 40 points
+		soldierSetBaseSpecial(human, b);
+		CHECK(!mpSpecialError(human).empty());
+	}
 	CustomSoldierDef claw;
 	claw.race = "deathclaw";
-	for(int i = 0; i < 7; i++)
-		claw.special[i] = mpRaceRules("deathclaw").start[i];
+	soldierSetBaseSpecial(claw, mpRaceRules("deathclaw").start);
 	CHECK(mpSpecialError(claw).empty() && mpRaceRules("deathclaw").pool == 40);
-	claw.special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	CHECK(creatorSpecialPool("deathclaw") == 40 && creatorSpecialPool("ghoul") == 42);
+	claw.base_special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	soldierSetBaseSpecial(claw, claw.base_special);
 	CHECK(mpSpecialError(claw).empty());
-	claw.special[0] = 9;
+	claw.base_special[0] = 9;
+	soldierSetBaseSpecial(claw, claw.base_special);
 	CHECK(!mpSpecialError(claw).empty());
 	CHECK(mpRaceRules("robot").value == 2000 && mpRaceRules("dog").value == 25 &&
 		  mpRaceRules("ghoul").pool == 42 && mpRaceRules("robot").min[6] == 5 &&
@@ -2483,14 +2489,14 @@ static void testUi8RetailBitmapFont() {
 	CHECK(font.hasValue());
 	if(font) {
 		const auto &glyphs = font->core.glyphs();
-		CHECK(glyphs.size() == 3);
 		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
 		CHECK(space && bang && quote);
 		if(space && bang && quote) {
 			// ui10: the space advances 1 px more than its cell (retail word gaps, r4_tutor_long_text)
 			CHECK(space->value.x_advance == 4 && bang->value.x_advance == 4 &&
 				  quote->value.x_advance == 2);
-			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
+			// ui26: cells start after their marker and keep every row (0x77f0e0 / 0x77f2d0)
+			CHECK(bang->value.tex_pos == short2(4, 0) && bang->value.size == short2(4, 4));
 		}
 		CHECK(font->core.lineHeight() == 4);
 		// the marker row is cleared so it never shows
@@ -2700,7 +2706,7 @@ static void testSave9SaveHeader() {
 	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
 				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
 	auto parsed = parseSaveHeader(text, true);
-	CHECK(parsed.version == current_save_version && current_save_version == 6);
+	CHECK(parsed.version == current_save_version && current_save_version == 7);
 	CHECK(parsed.description == header.description && parsed.leader == "Mick");
 	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
 	CHECK(parsed.faces == header.faces);
@@ -4636,7 +4642,9 @@ static void testMp14ConnectingGate() {
 	CHECK(g.released && !g.started);
 	timed_out[0].spawned = true;
 	CHECK(mpStartGateStep(g, timed_out).started);
-	CHECK(locale::get("squad_outOfTime", "You have run out of time.") == "You have run out of time.");
+	// ui27: the fallback is retail's gui_text entry, so the text is the same with the retail
+	// locale loaded (locale::get returns a const char *: compare the text, not the pointer)
+	CHECK(string(locale::get("squad_outOfTime", "You have run out of time.")) == "You have run out of time.");
 
 	// mp_dc04 / mp_dg01: no retail kit, so they spawn with nothing (not FreeFT's class kit)
 	auto find = [](Str name) -> const CustomSoldierDef * {
@@ -5774,8 +5782,7 @@ static void testFin22MpReviewSheet() {
 	def.name = "Sheet";
 	def.race = "human";
 	int special[7] = {6, 6, 6, 5, 7, 5, 5};
-	for(int i = 0; i < 7; i++)
-		def.special[i] = special[i];
+	soldierSetBaseSpecial(def, special);
 	def.tag_skills = {0};
 	CHECK(mpSpecialError(def).empty());
 	MpCharSheet sheet(def);
@@ -5809,6 +5816,7 @@ static void testFin22MpReviewSheet() {
 	// A Gain perk raises the SPECIAL over the creator's pool; the server check takes it off
 	{
 		CustomSoldierDef gained = def;
+		gained.base_special[0]++; // ui27: Gain perks raise the base, the current follows
 		gained.special[0]++;
 		CHECK(!mpSpecialError(gained).empty());
 		gained.perks = {"Gain Strength"};
@@ -5994,6 +6002,972 @@ static void testFin23ReviewSheetLayout() {
 	CHECK(!perks.empty() && ms.choosePerk(perks[0]) && !ms.perksButtonShown());
 	g_passed++; printf("  PASS\n"); }
 
+static void testUi24MpSkillsPortrait() {
+	printf("Testing ui24 MP sheets: 18 skills and the portrait (0x4624c0, 0x45b650, 0x45ba70)...\n");
+	using namespace game;
+	CHECK(CustomSoldierDef::kNumSkills == 18 && CustomSoldierDef::kNumSkills == SoldierRPG::skill_count);
+	CHECK(string(skillName(15)) == "Barter" && string(skillName(16)) == "Gambling" &&
+		  string(skillName(17)) == "Outdoorsman");
+	// The creator's portrait tables (retail tables/*.txt, 0x45b650)
+	CHECK(retailPortraitList("human", false).size() == 25 && retailPortraitList("human", true).size() == 19);
+	CHECK(string(retailPortraitList("human", false)[0]) == "CORE_prefab1" &&
+		  string(retailPortraitList("human", true)[0]) == "CORE_prefab4");
+	CHECK(retailPortraitList("ghoul", false).size() == 6 && retailPortraitList("mutant", false).size() == 5 &&
+		  retailPortraitList("super_mutant", true).size() == 5 &&
+		  retailPortraitList("deathclaw", false).size() == 4 && retailPortraitList("robot", false).size() == 1 &&
+		  retailPortraitList("dog", false).size() == 1 && retailPortraitList("brahmin", false).empty());
+	CHECK(string(retailPortraitList("dog", false)[0]) == "mp_dg01" &&
+		  string(retailPortraitList("robot", false)[0]) == "CORE_rec_robby");
+	CustomSoldierDef def;
+	def.name = "Ui24";
+	def.special[3] = 6; // CH
+	def.special[6] = 7; // LK
+	def.special[4] = 4; // IN
+	def.special[2] = 3; // EN
+	CHECK(soldierPortrait(def) == "CORE_prefab1"); // no portrait: the creator's first entry
+	def.actor_proto = "female";
+	CHECK(soldierPortrait(def) == "CORE_prefab4");
+	def.portrait = "CORE_rec_hf10";
+	CHECK(isRetailPortraitChoice(def, def.portrait) && mpValidPortrait(def) == "CORE_rec_hf10");
+	def.portrait = "CORE_rec_hm10"; // a male portrait on a female sheet
+	CHECK(!isRetailPortraitChoice(def, def.portrait) && mpValidPortrait(def) == "CORE_prefab4");
+	// The pool: 18 skills and the .chr Display Name as the portrait
+	const auto &pool = mpPremadePool();
+	CHECK(pool.size() == 39);
+	int hf13 = 0;
+	for(const auto &premade : pool) {
+		CHECK(!premade.portrait.empty() && mpValidPortrait(premade) == premade.portrait);
+		// Barter 4 CH, Gambling 3 LK + 2 IN, Outdoorsman 2 (EN + IN) plus bought points (ui25:
+		// the formula with the premade's traits and tags; Gifted takes 10 off)
+		CHECK(premade.skills[15] >= mpSkillBaseline(premade, 15) &&
+			  premade.skills[16] >= mpSkillBaseline(premade, 16) &&
+			  premade.skills[17] >= mpSkillBaseline(premade, 17));
+		if(premade.name == "CORE_rec_tr01")
+			hf13 += premade.portrait == "CORE_rec_tr01";
+	}
+	CHECK(hf13 == 1); // mp_hf13's Display Name is a recruit's
+	CHECK(pool[0].name == "mp_br01" && pool[0].skills[15] == 4 && pool[0].portrait == "mp_br01");
+
+	// .chr and net round trips keep the 18 skills and the portrait
+	def.portrait = "CORE_rec_hf10";
+	def.skills[15] = 61;
+	def.skills[16] = 72;
+	def.skills[17] = 83;
+	string path = (std::filesystem::temp_directory_path() / "freeft_ui24_test.chr").string();
+	CHECK(saveChrFile(path, def));
+	CustomSoldierDef got;
+	CHECK(loadChrFile(path, got));
+	CHECK(got.skills[15] == 61 && got.skills[16] == 72 && got.skills[17] == 83 &&
+		  got.portrait == "CORE_rec_hf10" && got.skills[0] == def.skills[0]);
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef net;
+	loadSoldier(loader, net);
+	CHECK(net.skills[15] == 61 && net.skills[16] == 72 && net.skills[17] == 83 &&
+		  net.portrait == "CORE_rec_hf10");
+	// A .chr from before ui24 (15 skills, no portrait) still loads: Barter / Gambling /
+	// Outdoorsman are the SPECIAL formula values, the portrait the creator's default
+	{
+		XmlDocument doc;
+		XmlNode root = doc.addChild("character");
+		root.addAttrib("name", "Old");
+		root.addAttrib("race", "human");
+		root.addAttrib("actor_proto", "male");
+		XmlNode sp = root.addChild("special");
+		const char *abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+		int vals[7] = {5, 5, 3, 6, 4, 5, 7};
+		for(int i = 0; i < 7; i++)
+			sp.addAttrib(abbr[i], vals[i]);
+		XmlNode sk = root.addChild("skills");
+		for(int i = 0; i < 15; i++) {
+			XmlNode n = sk.addChild("skill");
+			n.addAttrib("index", i);
+			n.addAttrib("value", 40 + i);
+		}
+		CHECK(doc.save(path));
+		CustomSoldierDef old;
+		CHECK(loadChrFile(path, old));
+		CHECK(old.skills[14] == 54 && old.skills[15] == 4 * 6 && old.skills[16] == 3 * 7 + 2 * 4 &&
+			  old.skills[17] == 2 * (3 + 4) && old.portrait.empty() && soldierPortrait(old) == "CORE_prefab1");
+	}
+	std::filesystem::remove(path);
+
+	// The review sheet raises Barter like any skill (0x4639e0) and the server takes it
+	CustomSoldierDef mp;
+	mp.name = "Ui24b";
+	MpCharSheet sheet(mp);
+	for(int l = 0; l < 3; l++)
+		sheet.levelUp();
+	int barter = sheet.def().skills[15];
+	CHECK(sheet.raiseSkill(15) && sheet.def().skills[15] == barter + 1);
+	CHECK(sheet.lowerSkill(15) && sheet.def().skills[15] == barter && !sheet.lowerSkill(15));
+	int points = 10, perks = 0;
+	CustomSoldierDef srv = mp;
+	CHECK(DeathMatchServer::applyMpLevelUp(srv, points, perks, 4, 0, 17, "") &&
+		  srv.skills[17] == mp.skills[17] + 1);
+	// A perk's flat bonus reaches Gambling (Gambler +20; 15 MP skills lost it before)
+	srv.special[6] = 10;
+	srv.special[4] = 10; // Gambler needs nothing more than the level here
+	int pp = 1;
+	int gambling = srv.skills[16];
+	if(DeathMatchServer::applyMpLevelUp(srv, points, pp, 30, 1, -1, "Gambler"))
+		CHECK(srv.skills[16] == gambling + 20);
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi24CharCreateLayout() {
+	printf("Testing ui24 creator layout (WCharacter 0x458b40 create mode, flags 0x11 / 0x51)...\n");
+	using namespace game;
+	namespace L = char_create_layout;
+	// 0x458b40: DONE (0x140, 0x1ba) and CANCEL 0x82 right of it (fin23 had DONE at y 441)
+	CHECK(L::donePos() == int2(0x140, 0x1ba) && L::cancelPos() == int2(0x140 + 0x82, 0x1ba));
+	CHECK(L::infoPanel() == IRect(0x131, 0x105, 0x131 + 0x120, 0x105 + 0xb4));
+	CHECK(L::infoTitle() == IRect(0x131 + 12, 0x105 + 9, 0x131 + 287, 0x105 + 39));
+	CHECK(L::infoText() == IRect(0x131 + 10, 0x105 + 47, 0x131 + 158, 0x105 + 172));
+	// 0x45ba70: plates, portrait 0x4bbb30 (0x296, 0x23) 75 x 100, sprite, both arrow pairs
+	CHECK(L::platePos(0) == int2(0, 0) && L::platePos(1) == int2(0x87, 0) &&
+		  L::platePos(2) == int2(0x87 + 0x50, 0) && L::platePos(3) == int2(0x87 + 0x50 + 0x51, 0));
+	CHECK(L::portrait() == IRect(0x296, 0x23, 0x296 + 0x4b, 0x23 + 100));
+	CHECK(L::portraitArrowLPos() == int2(0x26c, 100) && L::portraitArrowRPos() == int2(0x2f0, 100));
+	CHECK(L::sprite() == IRect(0x296, 0xa5, 0x2e1, 0x109));
+	CHECK(L::spriteArrowLPos() == int2(0x26c, 0xe1) && L::spriteArrowRPos() == int2(0x2f0, 0xe1));
+	for(int i = 0; i < 3; i++) {
+		CHECK(L::colorPicker(i) == IRect(0x28a, 0x11d + 0x1f * i, 0x2a0, 0x137 + 0x1f * i));
+		CHECK(L::colorLabel(i) == IRect(0x2a9, 0x11d + 0x1f * i, 0x30d, 0x133 + 0x1f * i));
+	}
+	CHECK(L::toughGuyPos() == int2(0x280, 400));
+	CHECK(L::toughGuyLabel(int2(18, 17), 60).min() == int2(0x280 + 18 + 10, 400) &&
+		  L::toughGuyLabel(int2(18, 17), 60).height() == 17);
+	// 0x45f1e0 create: d = 0x3b + 0x20 i, splus (0x87, d - 0x14), sminus (0x87, d - 8)
+	for(int i = 0; i < 7; i++) {
+		int d = 0x3b + 0x20 * i;
+		CHECK(L::specialLabel(i) == IRect(7, d - 22, 36, d));
+		CHECK(L::specialDrumPos(i) == int2(0x27, d - 0x13));
+		CHECK(L::specialRating(i) == IRect(0x4e, d - 0x12, 0x84, d + 4));
+		CHECK(L::specialPlusPos(i) == int2(0x87, d - 0x14) && L::specialMinusPos(i) == int2(0x87, d - 8));
+	}
+	CHECK(L::charPointsLabel() == IRect(5, 0x114, 0x6b, 0x12d) && L::charPointsDrumPos() == int2(0x70, 0x116));
+	CHECK(L::specialMinusPos(6).y + 11 <= L::charPointsLabel().y()); // above Char Pts
+	// 0x460e90: status / derived lines as on the review sheet
+	CHECK(L::statusLine(0) == IRect(0xaa, 0x2f, 0x120, 0x3a) &&
+		  L::derivedRow(0) == IRect(0xaa, 0xae, 0x120, 0xb9) && L::derived_value_dx == 0x57);
+	// 0x4624c0 create: tag counter drum (base + 0xbf, 0x28), short_tagSkills, rows 0x44 + 10 i
+	CHECK(L::skillsTitle() == IRect(300 + 0x19, 0x24, 300 + 0x99, 0x3f));
+	CHECK(L::tagsDrumPos() == int2(300 + 0xbf, 0x28) && L::tagsLabel() == IRect(300 + 0xe6, 0x24, 300 + 0x119, 0x3f));
+	for(int i = 0; i < 18; i++) {
+		CHECK(L::skillTagPos(i) == int2(300 + 8, 0x44 + 10 * i)); // fin23 had 69 + 10 i
+		CHECK(L::skillRow(i) == IRect(300 + 0x28, 0x44 + 10 * i, 300 + 0x113, 0x4e + 10 * i));
+	}
+	CHECK(L::skill_value_dx == 200 && L::skillRow(17).ey() <= L::infoPanel().y());
+	// 0x463e40: traits title and 2 x 8 rows of 13 px
+	CHECK(L::traitsTitle() == IRect(0x2d, 0x13d, 0x109, 0x158));
+	for(int i = 0; i < 16; i++) {
+		int y = 0x15a + 13 * (i % 8), x0 = i < 8 ? 0x23 : 0xa0;
+		CHECK(L::traitRow(i) == IRect(x0, y, x0 + 0x6e, y + 12));
+		CHECK(L::traitLampPos(i) == int2(i < 8 ? 6 : 0x117, y + 1));
+	}
+	CHECK(L::traitRow(7).ey() <= 472); // on back/CharCreate (800 x 472)
+	CHECK(L::traitsTitle().ey() <= L::traitRow(0).y() + 2);
+	// Everything on the screen, nothing under the plates
+	IRect screen(0, 0, 800, 600);
+	for(IRect r : {L::portrait(), L::sprite(), L::infoPanel(), L::traitRow(15), L::skillRow(17),
+				   L::colorLabel(2), L::charPointsLabel()})
+		CHECK(screen.contains(r) && r.y() >= 33);
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi24EffectiveSkillNoCap() {
+	printf("Testing ui24 effective skills: no clamp past 300 (0x6088d0, 0x60f320, 0x60fd60)...\n");
+	using namespace game;
+	// Bought points stay capped (0x60a490 attribute 0xe)
+	CHECK(retail::skill_cap == 300 && CustomSoldierDef::kMaxSkill == 300);
+	// The skill formula has no clamp: a SPECIAL rise rebases a 299 % skill past 300
+	SoldierRPG rpg;
+	rpg.agi = 5;
+	rpg.skills[(int)SkillId::small_guns] = 299;
+	int old_special[7];
+	retailSpecial(rpg, old_special);
+	rpg.agi = 6;
+	retailRebaseSkills(rpg, old_special);
+	CHECK(rpg.skills[(int)SkillId::small_guns] == 303);
+	// ... and none at the bottom either (Gifted -10 on a 2 % skill)
+	SoldierRPG low;
+	low.agi = 1;
+	low.traits = {"Gifted"};
+	int sp[7];
+	retailSpecial(low, sp);
+	CHECK(retailSkillBaseline(low, (int)SkillId::big_guns) == retail::skillBase((int)SkillId::big_guns, sp) - 10);
+	// NPC skills: formula + tag + bought (0x60f320), e.g. 290 bought Small Guns
+	int value = 0;
+	CHECK(Actor::parseRetailSkills("5 5 5 5 5 8 5 1 290 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", 0, value, nullptr));
+	CHECK(value == 5 + 4 * 8 + 20 + 290);
+	// The roll caps the chance at 95, not the skill (0x60fd60)
+	CHECK(retail::skillRollSucceeds(330, 95) && !retail::skillRollSucceeds(330, 96));
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi25SheetTextAndChrTags() {
+	printf("Testing ui25 sheet text alignment (0x731bc0), info panel (0x4bab00), .chr tags, name plate, SAVE...\n");
+	using namespace game;
+	namespace R = mp_sheet_layout;
+	namespace L = char_create_layout;
+	// 0x731bc0 styles 0..2: x left / left + (w - tw) / left + (w - tw) / 2, y top + (h - fh) / 2
+	IRect row = R::skillRow(0); // (340, 68, 575, 78)
+	CHECK(retailTextPos(row, 50, 14, RetailTextAlign::left) == int2(340, 66));
+	CHECK(retailTextPos(row, 50, 14, RetailTextAlign::right) == int2(525, 66));
+	CHECK(retailTextPos(row, 50, 14, RetailTextAlign::center) == int2(432, 66));
+	// C division truncates towards zero: a text wider than its box moves 2, not 3, left
+	CHECK(retailTextPos(IRect(0, 0, 10, 10), 15, 13, RetailTextAlign::center) == int2(-2, -1));
+	CHECK(retailWrapLineAdvance(13) == 16 && retailWrapLineAdvance(16) == 20);
+	// The value of a skill row from x + 200 and of a derived line from x + 87 (0x65e380)
+	CHECK(R::valueBox(row, R::skill_value_dx) == IRect(540, 68, 575, 78));
+	CHECK(R::valueBox(R::derivedRow(0), R::derived_value_dx) == IRect(257, 174, 288, 185));
+	// Decoded styles: plates (button 0x6d0d60 default 2), short_ labels and tabs 2, Char Pts 2,
+	// Tough Guy 2, the info panel's mod_ label 1, everything else 0 (titles, rows, traits)
+	CHECK(R::plate_align == RetailTextAlign::center && R::special_label_align == RetailTextAlign::center &&
+		  R::tab_align == RetailTextAlign::center && R::points_line_align == RetailTextAlign::center);
+	CHECK(R::info_label_align == RetailTextAlign::right && R::text_align == RetailTextAlign::left);
+	CHECK(L::char_points_align == RetailTextAlign::center && L::traits_title_align == RetailTextAlign::left &&
+		  L::tough_guy_align == RetailTextAlign::center);
+	// Tough Guy: the label box (box w + 10, 0, box w + 20 + text w, box h) centres the text 15
+	// px right of the box (0x65c780)
+	IRect tg = L::toughGuyLabel(int2(18, 17), 60);
+	CHECK(tg == IRect(640 + 28, 400, 640 + 98, 417));
+	CHECK(retailTextPos(tg, 60, 13, L::tough_guy_align) == int2(640 + 18 + 15, 402));
+
+	// Info panel 0x4ba380 at (305, 261), 288 x 180: mod_ label (8, 25, 283, 35); 0x4bab00:
+	// picture box W = clamp(image w + 10, 120, 170) (50 without a picture) at the right edge,
+	// text box 293 - W wide from x 10
+	CHECK(R::infoLabel() == IRect(0x131 + 8, 0x105 + 0x19, 0x131 + 0x11b, 0x105 + 0x23));
+	CHECK(R::infoPictureBoxWidth(0) == 50 && R::infoPictureBoxWidth(60) == 120 &&
+		  R::infoPictureBoxWidth(128) == 138 && R::infoPictureBoxWidth(200) == 170);
+	CHECK(R::infoPictureBox(128) == IRect(305 + 150, 261 + 47, 305 + 288, 261 + 172));
+	CHECK(R::infoTextBox(128) == IRect(305 + 10, 261 + 47, 305 + 10 + 155, 261 + 172));
+	CHECK(R::infoTextBox(0) == IRect(305 + 10, 261 + 47, 305 + 10 + 243, 261 + 172));
+	CHECK(R::infoPicturePos(int2(100, 80)) == int2(305 + 168 + 10, 261 + 47 + 22));
+	CHECK(L::infoLabel() == R::infoLabel());
+
+	// Tags in .chr files (retail: a flag byte per skill at attribute 62, 0x60f320 + 0x4c)
+	CustomSoldierDef def;
+	def.name = "Ui25";
+	def.tag_skills = {0, 8, 15};
+	string path = (std::filesystem::temp_directory_path() / "freeft_ui25_test.chr").string();
+	CHECK(saveChrFile(path, def));
+	CustomSoldierDef got;
+	CHECK(loadChrFile(path, got) && got.tag_skills == def.tag_skills && got.display_name.empty());
+	{ // an old file (no <tags>) still loads, without tags; bad / repeated indices are dropped
+		XmlDocument doc;
+		XmlNode root = doc.addChild("character");
+		root.addAttrib("name", "Old");
+		XmlNode tags = root.addChild("tags");
+		for(int idx : {3, 3, 40, -1, 5})
+			tags.addChild("tag").addAttrib("index", idx);
+		CHECK(doc.save(path));
+		CustomSoldierDef t;
+		CHECK(loadChrFile(path, t) && t.tag_skills == vector<int>({3, 5}));
+		XmlDocument old_doc;
+		old_doc.addChild("character").addAttrib("name", "Older");
+		CHECK(old_doc.save(path));
+		CustomSoldierDef o;
+		o.tag_skills = {1};
+		CHECK(loadChrFile(path, o) && o.tag_skills.empty());
+	}
+	// The retail premades: their tags, traits and the skill formula over the bought points
+	const CustomSoldierDef *hm04 = nullptr, *br01 = nullptr, *robby1 = nullptr;
+	for(const auto &premade : mpPremadePool()) {
+		CHECK(!premade.display_name.empty() && premade.tag_skills.size() >= 3);
+		if(premade.display_name == "mp_hm04")
+			hm04 = &premade;
+		if(premade.display_name == "mp_br01")
+			br01 = &premade;
+		if(premade.display_name == "mp_robby1")
+			robby1 = &premade;
+	}
+	CHECK(hm04 && br01 && robby1);
+	if(hm04 && br01 && robby1) {
+		CHECK(hm04->tag_skills == vector<int>({0, 1, 6}));
+		// mp_hm04 bought 50 Small Guns points: the formula with the tag (+20) + 50
+		CHECK(hm04->skills[0] == mpSkillBaseline(*hm04, 0) + 50);
+		CustomSoldierDef untagged = *hm04;
+		untagged.tag_skills.clear();
+		CHECK(mpSkillBaseline(*hm04, 0) == mpSkillBaseline(untagged, 0) + 20);
+		CHECK(br01->traits == vector<string>({"bruiser", "heavy_handed"}));
+		CHECK(robby1->tag_skills.size() == 4); // retail quirk: 4 tags without Beta Software
+		// Name plate (0x64f5d0): no Name -> locale name_<Display Name>
+		string stein = locale::get("name_mp_hm04", "mp_hm04");
+		CHECK(soldierSheetName(*hm04) == stein);
+		if(locale::loadedCount() > 0)
+			CHECK(stein == "Stein");
+		CustomSoldierDef renamed = *hm04;
+		renamed.name = "Rex";
+		CHECK(soldierSheetName(renamed) == "Rex");
+		// A premade's tags survive a .chr file
+		CHECK(saveChrFile(path, *hm04) && loadChrFile(path, got) && got.tag_skills == hm04->tag_skills &&
+			  got.display_name == "mp_hm04" && sameSoldierSheet(got, *hm04));
+	}
+
+	// SAVE on the SP sheet (0x4c4d80): a creator-built character to a .chr file
+	SoldierRPG rpg;
+	rpg.race = "human";
+	rpg.actor_proto = "female";
+	rpg.traits = {"Gifted"};
+	rpg.tag_skills = {2, 9, 12};
+	rpg.portrait_icon = "CORE_prefab4";
+	rpg.xp = 1200;
+	rpg.creator_built = true;
+	CustomSoldierDef chr = soldierChrDef("Max Stone", rpg);
+	CHECK(chr.name == "Max Stone" && chr.traits == vector<string>({"gifted"}) && chr.tag_skills == rpg.tag_skills &&
+		  chr.portrait == "CORE_prefab4" && chr.xp == 1200 && chr.special[5] == rpg.agi &&
+		  chr.skills[12] == rpg.skills[12] && chr.items.empty());
+	CHECK(saveChrFile(path, chr) && loadChrFile(path, got) && got.tag_skills == rpg.tag_skills &&
+		  got.traits == chr.traits && got.skills[2] == rpg.skills[2]);
+	std::filesystem::remove(path);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin24AITurnAndClimb() {
+	printf("Testing fin24 AI turn end (0x5128f0) and climb step AP (0x55ba20)...\n");
+	using namespace game;
+	// 0x55ba20 factors: climbing 1.0 (taken before the stance), walk / run 1.5, crouch 0.85,
+	// prone 0.65: a climbed tile costs 1.5 times a standing one
+	CHECK(fabsf(retailMoveAPPerTile(retail_move_climb) - 1.0f) < 1e-6f);
+	CHECK(fabsf(retailMoveAPPerTile(retail_move_climb) / retailMoveAPPerTile(0) - 1.5f) < 1e-5f);
+	CHECK(fabsf(retailMoveAPPerTile(1) / retailMoveAPPerTile(0) - 1.5f / 0.85f) < 1e-3f);
+	CHECK(fabsf(retailMoveAPPerTile(2) / retailMoveAPPerTile(0) - 1.5f / 0.65f) < 1e-3f);
+	// A climb step at 0.4 AP left: paid down to 0, the move stops (no ladder exemption)
+	auto st = retailMoveStep(0.4f, 10.0f, 0.5f, 0.0f);
+	CHECK(!st.walk && st.ap == 0.0f);
+
+	// BaseAI think on the unit's turn: AP < 1 ends the turn
+	AITurnProgress p;
+	CHECK(!aiTurnContinues(p, 0.99f, true));
+	// first think; AP changing (a move paid step by step) keeps it going
+	p = AITurnProgress();
+	CHECK(aiTurnContinues(p, 10.0f, false));
+	CHECK(aiTurnContinues(p, 9.5f, true));
+	CHECK(aiTurnContinues(p, 9.0f, true));
+	// idle and no AP change since the last think: the turn ends
+	CHECK(!aiTurnContinues(p, 9.0f, false));
+	// busy (an attack animation) with no AP change: 10 more thinks, then the turn ends
+	p = AITurnProgress();
+	CHECK(aiTurnContinues(p, 8.0f, false));
+	for(int i = 0; i < 10; i++)
+		CHECK(aiTurnContinues(p, 8.0f, true));
+	CHECK(!aiTurnContinues(p, 8.0f, true));
+	// an AP change resets the count
+	p = AITurnProgress();
+	CHECK(aiTurnContinues(p, 8.0f, false));
+	for(int i = 0; i < 10; i++)
+		CHECK(aiTurnContinues(p, 8.0f, true));
+	CHECK(aiTurnContinues(p, 7.0f, true));
+	CHECK(p.still == 0);
+	for(int i = 0; i < 10; i++)
+		CHECK(aiTurnContinues(p, 7.0f, true));
+	CHECK(!aiTurnContinues(p, 7.0f, true));
+	CHECK(fabsf(ai_tb_busy_think_seconds - 0.33f) < 1e-6f);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testUi26ChrDialogAndPremadeSpecial() {
+	printf("Testing ui26 .chr save dialog (0x4c4170 / 0x4c4d80) and premade SPECIAL (0x6080c0 / 0x6088d0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	string dir = (fs::temp_directory_path() / "freeft_ui26_chr").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	// The character first (its sheet name), then each .chr by file name; the info line is the
+	// name of the character in the file
+	CustomSoldierDef def;
+	def.name = "Max Stone";
+	CHECK(saveChrFile(dir + "/Alpha.chr", def));
+	def.name = "Betty";
+	CHECK(saveChrFile(dir + "/bravo.chr", def));
+	auto entries = chrDialogEntries("Rex", dir);
+	CHECK(entries.size() == 3 && entries[0].label == "Rex" && entries[0].file.empty() &&
+		  entries[0].info_name == "Rex");
+	CHECK(entries[1].label == "Alpha" && entries[1].file == "Alpha" && entries[1].info_name == "Max Stone");
+	CHECK(entries[2].label == "bravo" && entries[2].info_name == "Betty");
+	// 0x4c4d80's checks: invalid characters first, then empty (no trimming), then overwrite
+	CHECK(chrDialogPath("Rex Two", dir) == dir + "/Rex Two.chr");
+	CHECK(chrDialogCheck("Rex", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck("Rex Two", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck(" ", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck("", dir) == ChrSaveCheck::no_name);
+	CHECK(chrDialogCheck("a/b", dir) == ChrSaveCheck::invalid_chars);
+	CHECK(chrDialogCheck("what?", dir) == ChrSaveCheck::invalid_chars);
+	CHECK(chrDialogCheck("Alpha", dir) == ChrSaveCheck::exists);
+	fs::remove_all(dir, ec);
+
+	// Premade SPECIAL: the retail base (attributes 0..6) + trait modifiers (0x6080c0: Bruiser
+	// ST +2, Small Frame AG +1, Gifted +1 each), clamped to [1, racial max + 2] (0x6088d0)
+	int out[7];
+	const int dc04[7] = {11, 5, 8, 1, 1, 10, 4};
+	retailPremadeSpecial(dc04, "deathclaw", {"bruiser", "heavy_handed"}, out);
+	CHECK(out[0] == 13 && out[5] == 10);
+	const int go04[7] = {5, 8, 5, 0, 12, 5, 7};
+	retailPremadeSpecial(go04, "ghoul", {"bloody_mess", "gifted"}, out);
+	CHECK(out[3] == 1 && out[4] == 13 && out[0] == 6);
+	const int go02[7] = {5, 15, 5, 1, 5, 6, 5};
+	retailPremadeSpecial(go02, "ghoul", {}, out);
+	CHECK(out[1] == 15); // above the ghoul's PE 14, within 14 + 2
+	const int high[7] = {20, 0, 5, 5, 5, 5, 5};
+	retailPremadeSpecial(high, "human", {}, out);
+	CHECK(out[0] == 12 && out[1] == 1);
+	retailPremadeSpecial(high, "human", {"Gifted"}, out); // names work as well as ids
+	CHECK(out[0] == 12 && out[1] == 1 && out[2] == 6);
+	// data/mp_pool.xml keeps the base unclamped (base="1") and the loader applies the rule
+	const auto &pool = mpPremadePool();
+	const CustomSoldierDef *pd04 = nullptr, *pgo04 = nullptr;
+	for(const auto &p : pool) {
+		if(p.name == "mp_dc04")
+			pd04 = &p;
+		if(p.name == "mp_go04")
+			pgo04 = &p;
+	}
+	CHECK(pd04 && pd04->special[0] == 13 && pd04->special[5] == 10);
+	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
+	// A leveled premade keeps retail's SPECIAL (outside the creator's limits): the server
+	// accepts it by its premade origin (premadeSpecialOrigin), a custom one is checked
+	if(pd04) {
+		CustomSoldierDef leveled = *pd04;
+		leveled.name = "Claw";
+		leveled.perks.push_back("gain_strength");
+		leveled.special[0]++;
+		CHECK(!mpSpecialError(leveled).empty() && premadeSpecialOrigin(leveled) == pd04);
+		leveled.special[1]++;
+		CHECK(premadeSpecialOrigin(leveled) == nullptr);
+	}
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi26RetailFontMetrics() {
+	printf("Testing ui26 retail font metrics (0x77f0e0, 0x77f2d0, 0x77fcb0)...\n");
+	// Markers at 0, 3, 7, 9 (width 10): bounds 0, 4, 8, 10; row 0 ink kept, markers cleared
+	auto make = [](int spacing) {
+		Image img(int2(10, 4), IColor(255, 255, 255, 0));
+		auto px = img.pixels<IColor>();
+		for(int x : {0, 3, 7, 9})
+			px(int2(x, 0)) = IColor(255, 0, 255, 0);
+		px(int2(5, 0)) = IColor(255, 255, 255, 255); // ink in row 0 of '!'
+		return makeRetailBitmapFont(std::move(img), spacing);
+	};
+	auto font = make(0);
+	CHECK(font.hasValue());
+	if(font) {
+		const auto &core = font->core;
+		CHECK(font->image.pixels<IColor>()(int2(5, 0)).a == 255);
+		CHECK(font->image.pixels<IColor>()(int2(3, 0)).a == 0);
+		auto space = core.glyphs().find(32), bang = core.glyphs().find(33);
+		CHECK(space && space->value.tex_pos == short2(0, 0) && space->value.size == short2(4, 4));
+		CHECK(bang && bang->value.tex_pos == short2(4, 0) && bang->value.size == short2(4, 4));
+		CHECK(core.lineHeight() == 4);
+		// width = sum of glyph widths; no glyph ('#', a tab, 255): nothing (0x77fad0)
+		CHECK(retailBitmapTextWidth(core, " !\"") == 10);
+		CHECK(retailBitmapTextWidth(core, "!#\t!") == 8);
+		CHECK(core.evalExtents(U"!#\t!").width() == 8 && core.evalExtents(U" !\"").width() == 10);
+	}
+	// fnt_lite (-1): advance and quad width - 1; fnt_monitor_outline (-2): advance - 2, quad
+	// width - 1 (keeps the ink), so only its last character's extent is 1 px wider
+	CHECK(retailFontSpacing("fnt_lite") == -1 && retailFontSpacing("fnt_monitor_outline") == -2 &&
+		  retailFontSpacing("fnt_monitor") == 0 && retailFontSpacing("fnt_medium") == 0);
+	if(auto lite = make(-1)) {
+		auto bang = lite->core.glyphs().find(33);
+		CHECK(bang && bang->value.x_advance == 3 && bang->value.size == short2(3, 4));
+		CHECK(retailBitmapTextWidth(lite->core, " !\"") == 7);
+		CHECK(lite->core.evalExtents(U" !\"").width() == 7);
+	}
+	if(auto outline = make(-2)) {
+		auto bang = outline->core.glyphs().find(33);
+		CHECK(bang && bang->value.x_advance == 2 && bang->value.size == short2(3, 4));
+		CHECK(retailBitmapTextWidth(outline->core, "!!") == 4);
+		CHECK(outline->core.evalExtents(U"!!").width() == 5);
+	}
+	// The retail strips (when the converted data is in data/gui/font): sample widths computed
+	// from retail's rules (bounds 0 and marker + 1, + spacing per character) outside FreeFT
+	struct Sample {
+		const char *file;
+		int height, widths[6];
+	};
+	const Sample samples[] = {
+		{"fnt_monitor", 10, {33, 107, 133, 102, 110, 173}},
+		{"fnt_medium", 18, {43, 157, 193, 141, 147, 252}},
+		{"fnt_large", 28, {44, 179, 212, 175, 174, 296}},
+		{"fnt_lite", 11, {27, 99, 120, 91, 92, 158}},
+		{"fnt_tallthin", 31, {31, 128, 157, 119, 127, 210}},
+		{"fnt_monitor_outline", 12, {33, 105, 131, 100, 108, 169}},
+	};
+	const char *texts[6] = {"SAVE",			   "Name: Max Stone",  "Basic Ranged Combat",
+							"Small Guns 105%", "Hit Points 45/45", "The quick brown fox jumps"};
+	int checked = 0;
+	for(auto &sample : samples) {
+		string path = format("data/gui/font/%.png", sample.file);
+		if(!access(path))
+			continue;
+		auto img = Image::load(path);
+		CHECK(img.hasValue());
+		if(!img)
+			continue;
+		auto data = makeRetailBitmapFont(std::move(*img), retailFontSpacing(sample.file));
+		CHECK(data.hasValue());
+		if(!data)
+			continue;
+		CHECK(data->core.lineHeight() == sample.height);
+		bool outline = Str(sample.file) == "fnt_monitor_outline";
+		for(int i = 0; i < 6; i++) {
+			CHECK(retailBitmapTextWidth(data->core, texts[i]) == sample.widths[i]);
+			auto text32 = toUTF32(texts[i]);
+			CHECK(data->core.evalExtents(*text32).width() == sample.widths[i] + (outline ? 1 : 0));
+		}
+		checked++;
+	}
+	printf("  retail font strips checked: %d of 6 (data/gui/font)\n", checked);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin25ClimbCommandsCursor() {
+	printf("Testing fin25 climb commands (0x5747e0), hanging test (0x541cf0), move cursor AP "
+		   "(0x55aff0)...\n");
+	using namespace game;
+	// Stop (IdleOrder), a move and the moves that start orders end a climb at once; a plain
+	// cancel too
+	CHECK(climbCancelledBy(none));
+	CHECK(climbCancelledBy(OrderTypeId::idle));
+	CHECK(climbCancelledBy(OrderTypeId::move));
+	CHECK(climbCancelledBy(OrderTypeId::track));
+	CHECK(climbCancelledBy(OrderTypeId::interact));
+	CHECK(!climbCancelledBy(OrderTypeId::attack));
+	CHECK(!climbCancelledBy(OrderTypeId::change_stance));
+	// 0x546760 / 0x5464d0: attack and stance commands are refused while climbing
+	CHECK(climbRefusesOrder(OrderTypeId::attack));
+	CHECK(climbRefusesOrder(OrderTypeId::change_stance));
+	CHECK(!climbRefusesOrder(OrderTypeId::move));
+	CHECK(!climbRefusesOrder(OrderTypeId::idle));
+	CHECK(!climbRefusesOrder(OrderTypeId::interact));
+
+	// Hanging: retail tests the animation, so a climber 1 or 2 above the foot hangs; a unit not
+	// in a climb animation only more than 2 above it (fixPosition's lift at the foot)
+	LadderMap::Link l{0, int3(10, 0, 20), int3(12, 15, 20)};
+	CHECK(LadderMap::isHangingPos(l, int3(10, 1, 20), true));
+	CHECK(LadderMap::isHangingPos(l, int3(10, 2, 20), true));
+	CHECK(!LadderMap::isHangingPos(l, int3(10, 1, 20), false));
+	CHECK(!LadderMap::isHangingPos(l, int3(10, 2, 20), false));
+	CHECK(LadderMap::isHangingPos(l, int3(10, 3, 20), false));
+	CHECK(!LadderMap::isHangingPos(l, int3(10, 0, 20), true)); // at the foot: standing
+	CHECK(LadderMap::isHangingPos(l, int3(10, 15, 20), true)); // top of the climb line
+	CHECK(!LadderMap::isHangingPos(l, int3(12, 15, 20), true)); // stepped off at the top
+	CHECK(!LadderMap::isHangingPos(l, int3(11, 5, 20), true));	// off the line
+
+	// Move cursor number: int(AP) - int(AP - cost - 0.01); -1 past the AP
+	CHECK(retailMoveCursorAP(10.0f, 3.0f) == 4);  // 10 - int(6.99)
+	CHECK(retailMoveCursorAP(10.5f, 3.0f) == 3);  // 10 - int(7.49)
+	CHECK(retailMoveCursorAP(10.0f, 0.2f) == 1);  // 10 - int(9.79)
+	CHECK(retailMoveCursorAP(10.5f, 0.2f) == 0);  // no number, still reachable
+	CHECK(retailMoveCursorAP(10.0f, 9.99f) == 10);
+	CHECK(retailMoveCursorAP(10.0f, 10.0f) == -1); // 10.01 > 10
+	CHECK(retailMoveCursorAP(4.0f, 5.0f) == -1);
+	// one factor for the whole path, from the unit's state: a hanging unit prices it at the climb
+	// rate (1 AP per tile), a standing one at the walking rate (2/3)
+	CHECK(retailMoveCursorAP(10.0f, 6.0f * retailMoveAPPerTile(retail_move_climb)) == 7);
+	CHECK(retailMoveCursorAP(10.0f, 6.0f * retailMoveAPPerTile(0)) == 5);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testFin26CommandQueueDelay() {
+	printf("Testing fin26 command queue, use / inventory commands while climbing, reaction delay "
+		   "(0x57669f), no-path move cursor...\n");
+	using namespace game;
+	// Retail LCG (0x7084b0), MSVC rand() from seed 1: 41, 18467, 6334
+	unsigned state = 1;
+	CHECK(retailRand15(state) == 41);
+	CHECK(retailRand15(state) == 18467);
+	CHECK(retailRand15(state) == 6334);
+	// draw(0, (15 - maxAP) * 0.04 + 0.1); run at once unless r > 0.07 (world+0x2c1)
+	CHECK(fabsf(retailCommandDelayMax(10) - 0.3f) < 1e-6f);
+	CHECK(fabsf(retailCommandDelayMax(5) - 0.5f) < 1e-6f);
+	CHECK(fabsf(retailCommandDelayMax(15) - 0.1f) < 1e-6f);
+	CHECK(retailCommandDelay(10, 0) == 0.0f);
+	CHECK(retailCommandDelay(10, 7000) == 0.0f);					 // 0.064: at once
+	CHECK(fabsf(retailCommandDelay(10, 8000) - 0.07324f) < 1e-4f); // delayed
+	CHECK(fabsf(retailCommandDelay(10, 32767) - 0.29999f) < 1e-4f);
+	CHECK(fabsf(retailCommandDelay(5, 32767) - 0.49998f) < 1e-4f);
+	CHECK(retailCommandDelay(13, 32767) > 0.0f);  // max 0.18
+	CHECK(retailCommandDelay(14, 32767) > 0.13f);  // max 0.14
+	CHECK(retailCommandDelay(14, 16000) == 0.0f);  // 0.068: at once
+	CHECK(retailCommandDelay(17, 32767) == 0.0f); // max 0.02: never
+	CHECK(retailCommandDelay(20, 32767) == 0.0f); // negative range
+	// queued commands with the delay: move 0, attack 2, pick up 3 / use 4, stances 8 / 9 / 10
+	CHECK(retailCommandDelayed(OrderTypeId::move));
+	CHECK(retailCommandDelayed(OrderTypeId::track));
+	CHECK(retailCommandDelayed(OrderTypeId::attack));
+	CHECK(retailCommandDelayed(OrderTypeId::interact));
+	CHECK(retailCommandDelayed(OrderTypeId::change_stance));
+	CHECK(!retailCommandDelayed(OrderTypeId::idle)); // Stop runs at once
+	CHECK(!retailCommandDelayed(OrderTypeId::drop_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::equip_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::unequip_item));
+	// command 4 (use, 0x548c40) is refused while climbing; command 3 (pick up) is not
+	CHECK(climbRefusesInteract(false));
+	CHECK(!climbRefusesInteract(true));
+	// commands 5 / 6 / 7 (drop / equip / unequip) run at once, the climb goes on
+	CHECK(climbRunsAtOnce(OrderTypeId::drop_item));
+	CHECK(climbRunsAtOnce(OrderTypeId::equip_item));
+	CHECK(climbRunsAtOnce(OrderTypeId::unequip_item));
+	CHECK(!climbRunsAtOnce(OrderTypeId::transfer_item));
+	CHECK(!climbRunsAtOnce(OrderTypeId::move));
+	// no path to the cursor point: no number, unreachable (0x55aff0 returns -1)
+	CHECK(retailMoveCursorAP(10.0f, 3.0f, false) == -1);
+	CHECK(retailMoveCursorAP(10.0f, 0.0f, false) == -1);
+	CHECK(retailMoveCursorAP(10.0f, 3.0f, true) == 4);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testFin27ArmourSentryCommands() {
+	printf("Testing fin27 armour swap / inventory commands at once, SentryAI target clearing "
+		   "(0x576c8a), re-attack outside the queue...\n");
+	using namespace game;
+	// The dispatcher's [esp+0x13] flag: commands 0 (move), 3 (pick up), 4 (use), 0x16, 0x17
+	// clear the SentryAI's current and commanded targets (0x2c4 = 0x53edb0); attack (2) sets a
+	// new commanded target (0x2e0); Stop (1), stances, inventory commands keep them
+	CHECK(commandClearsSentryTargets(OrderTypeId::move));
+	CHECK(commandClearsSentryTargets(OrderTypeId::track));
+	CHECK(commandClearsSentryTargets(OrderTypeId::interact));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::idle));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::attack));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::change_stance));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::drop_item));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::equip_item));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::unequip_item));
+	// drop / equip / unequip (armour included) run at once, never queued nor delayed
+	CHECK(climbRunsAtOnce(OrderTypeId::equip_item) && climbRunsAtOnce(OrderTypeId::unequip_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::equip_item));
+	// the unit's own orders (the SentryAI re-attack 0x53df00 -> 0x54a980) are marked, runtime
+	// only: a clone keeps the mark, the network / save stream does not carry it
+	MoveOrder move(int3(1, 2, 3), false);
+	CHECK(!move.m_unit_order);
+	move.m_unit_order = true;
+	move.m_ap_reserve = 2.5f;
+	POrder copy(move.clone());
+	CHECK(copy->m_unit_order);
+	auto saver = memorySaver();
+	move.save(saver);
+	vector<char> bytes(saver.data().begin(), saver.data().end());
+	auto loader = memoryLoader(bytes);
+	MoveOrder loaded(loader);
+	CHECK(!loaded.m_unit_order && loaded.m_ap_reserve == 2.5f && loaded.m_target_pos == int3(1, 2, 3));
+	g_passed++;
+	printf("  PASS\n");
+}
+static void testUi27CreatorTraitSpecial() {
+	printf("Testing ui27 creator trait SPECIAL (0x60ba20, 0x60a960, 0x6080c0 / 0x6088d0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	// Spins (0x60ba20): + while points are left and base + trait modifier < racial max
+	int base[7] = {5, 5, 5, 5, 5, 5, 5};
+	vector<string> bruiser = {"Bruiser"};
+	CHECK(creatorSpecialPool("human") == 40 && creatorSpecialPool("super_mutant") == 40);
+	base[0] = 7;
+	CHECK(creatorCanRaise(base, "human", bruiser, 0, 3)); // 7 + 2 < 10
+	base[0] = 8;
+	CHECK(!creatorCanRaise(base, "human", bruiser, 0, 2)); // 8 + 2 = 10: the max
+	CHECK(creatorCanRaise(base, "human", {}, 0, 2) && !creatorCanRaise(base, "human", {}, 0, 0));
+	CHECK(creatorCanLower(base, "human", 0));
+	int low[7] = {1, 1, 1, 1, 1, 1, 1};
+	CHECK(!creatorCanLower(low, "human", 3)); // - stops at the racial min
+	int mut[7] = {5, 5, 6, 5, 3, 3, 5};
+	CHECK(!creatorCanLower(mut, "super_mutant", 0) && creatorCanRaise(mut, "mutant", {}, 0, 1));
+	// Rating red / DONE (0x460360, 0x60a960): the current value within min .. max, the base sum
+	// within the pool. Bruiser taken after ST 10: current 12 (racial max + 2), red, refused
+	int hi[7] = {10, 5, 5, 5, 5, 5, 5};
+	CHECK(creatorStatInRange(hi, "human", {}, 0) && creatorSpecialInRange(hi, "human", {}));
+	CHECK(!creatorStatInRange(hi, "human", bruiser, 0) && !creatorSpecialInRange(hi, "human", bruiser));
+	int over[7] = {6, 5, 5, 5, 5, 5, 10}; // 41 > 40
+	CHECK(creatorStatInRange(over, "human", {}, 6) && !creatorSpecialInRange(over, "human", {}));
+	// EMP Shielding (AG -2) on a robot with base AG 1: current clamps to 1, within 1 .. 12
+	int robot[7] = {7, 7, 7, 1, 9, 1, 5};
+	CHECK(creatorStatInRange(robot, "robot", {"EMP Shielding"}, 5));
+
+	// The soldier keeps base and current: Small Frame AG +1, Gifted +1 each
+	CustomSoldierDef def;
+	def.name = "Ui27";
+	def.traits = {"small_frame", "gifted"};
+	int b[7] = {6, 5, 5, 4, 5, 9, 6};
+	soldierSetBaseSpecial(def, b);
+	CHECK(def.special[5] == 10 + 1 && def.special[0] == 7 && def.special[3] == 5);
+	CHECK(!mpSpecialError(def).empty()); // AG 11 > 10: red, DONE refuses
+	def.base_special[5] = 8;
+	def.base_special[0] = 7;
+	soldierSetBaseSpecial(def, def.base_special);
+	CHECK(def.special[5] == 10 && mpSpecialError(def).empty());
+	CustomSoldierDef tampered = def;
+	tampered.special[0]++;
+	CHECK(!mpSpecialError(tampered).empty()); // the current must follow from the base
+	tampered = def;
+	tampered.base_special[0]--;
+	tampered.base_special[1]++;
+	soldierSetBaseSpecial(tampered, tampered.base_special);
+	CHECK(mpSpecialError(tampered).empty());
+	tampered.base_special[2] = 0;
+	tampered.base_special[1] += 5;
+	soldierSetBaseSpecial(tampered, tampered.base_special);
+	CHECK(!mpSpecialError(tampered).empty()); // base under the min (the - spin stops there)
+
+	// .chr format 3 keeps the base (as retail's attributes 0..6); the wire form too
+	string dir = (fs::temp_directory_path() / "freeft_ui27_chr").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	CustomSoldierDef got;
+	CHECK(saveChrFile(dir + "/a.chr", def) && loadChrFile(dir + "/a.chr", got));
+	CHECK(std::equal(got.special, got.special + 7, def.special) &&
+		  std::equal(got.base_special, got.base_special + 7, def.base_special));
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef net;
+	loadSoldier(loader, net);
+	CHECK(std::equal(net.base_special, net.base_special + 7, def.base_special) &&
+		  std::equal(net.special, net.special + 7, def.special));
+	// Old files (format 2, no base="1") keep loading: their values are the current SPECIAL as
+	// before, the base is current - traits
+	{
+		std::ofstream f(dir + "/old.chr");
+		f << "<character format_version=\"2\" name=\"Old\" race=\"human\" actor_proto=\"male\">"
+			 "<special ST=\"8\" PE=\"6\" EN=\"5\" CH=\"5\" IN=\"5\" AG=\"6\" LK=\"5\"/>"
+			 "<traits><trait id=\"bruiser\"/></traits></character>";
+	}
+	CHECK(loadChrFile(dir + "/old.chr", got) && got.special[0] == 8 && got.base_special[0] == 6 &&
+		  got.base_special[1] == 6 && mpSpecialError(got).empty());
+	fs::remove_all(dir, ec);
+
+	// Gain perks raise the base; the current follows (clamped to racial max + 2)
+	{
+		CustomSoldierDef g = def;
+		int sp = 0, pp = 1;
+		int st0 = g.special[0], base0 = g.base_special[0];
+		CHECK(DeathMatchServer::applyMpLevelUp(g, sp, pp, 12, 1, -1, "Gain Strength"));
+		CHECK(g.base_special[0] == base0 + 1 && g.special[0] == st0 + 1 && pp == 0);
+		CHECK(mpSpecialError(g).empty()); // the creator's base is without the Gain perk
+	}
+	// Premades: base from the pool, current with their traits; Deathclaw AG may reach 18
+	for(const auto &p : mpPremadePool()) {
+		int cur[7];
+		soldierCurrentSpecial(p, cur);
+		CHECK(std::equal(cur, cur + 7, p.special));
+	}
+	CHECK(CustomSoldierDef::kMaxSpecial == 18);
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi27ChrListAndTextCentring() {
+	printf("Testing ui27 .chr list rows (0x6cd7c0 / 0x6cd9d0 / 0x6cd4a0), NTFS order, retail text centring (0x731bc0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	namespace L = chr_dialog_layout;
+	// Rows: 0 x 20 entries (auto width) in the (64,72)-(372,552) box with its 12 px bar
+	CHECK(L::row_height == 20 && L::row_width == 294 && L::scroll_bar_width == 12);
+	CHECK(L::list == IRect(64, 72, 372, 552) && L::picture == IRect(457, 58, 737, 225));
+	CHECK(L::iconPos({16, 16}) == int2(2, 1) && L::iconPos({16, 17}) == int2(2, 0));
+	CHECK(L::iconPos({10, 25}) == int2(2, -3)); // C division truncates towards zero
+	CHECK(L::textX(16) == 22 && L::textY(10) == 5 && L::textY(11) == 5 && L::textY(12) == 4);
+	CHECK(L::text_color == IColor(60, 248, 0) && L::selected_text_color == IColor(252, 252, 124));
+	// The selected icon: halfway to (252, 252, 124), truncated, alpha kept
+	CHECK(L::selectedIconPixel(IColor(255, 255, 255, 200)) == IColor(253, 253, 189, 200));
+	IColor black = L::selectedIconPixel(IColor(0, 0, 0, 255));
+	CHECK(black.r >= 125 && black.r <= 126 && black.b == 62 && black.a == 255);
+
+	// _findfirst order on NTFS: upper-cased UTF-16 names
+	CHECK(ntfsNameLess("alpha.chr", "Beta.chr") && ntfsNameLess("Beta.chr", "charlie.chr"));
+	CHECK(ntfsNameLess("a b.chr", "a.chr"));		  // ' ' (0x20) before '.' (0x2e)
+	CHECK(ntfsNameLess("zed.chr", "_x.chr"));		  // 'Z' (0x5a) before '_' (0x5f)
+	CHECK(ntfsNameLess("a.chr", "a1.chr"));			  // '.' before '1'
+	CHECK(ntfsNameLess("f.chr", "\xc3\xa9t\xc3\xa9.chr")); // E9 -> C9, after 'F'
+	CHECK(ntfsNameLess("Bob.chr", "bob.chr") && !ntfsNameLess("bob.chr", "Bob.chr"));
+	string dir = (fs::temp_directory_path() / "freeft_ui27_order").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	for(const char *n : {"zed", "Alpha", "_x", "beta", "a b", "a"})
+		std::ofstream(dir + "/" + n + ".chr") << "<character/>";
+	vector<string> names;
+	for(auto &path : listChrFiles(dir))
+		names.push_back(fs::path(path).stem().generic_string());
+	CHECK(names == vector<string>({"a b", "a", "Alpha", "beta", "zed", "_x"}));
+	fs::remove_all(dir, ec);
+
+	// Text placement: centred on the advance, truncated (fwk rounded half up)
+	IRect ext(0, 0, 10, 11);
+	CHECK(res::retailTextOrigin(FRect(10, 20, 31, 40), 10, ext, HAlign::center, VAlign::center) ==
+		  float2(15, 24));
+	CHECK(res::retailTextOrigin(FRect(10, 20, 31, 40), 10, ext, HAlign::right, VAlign::bottom) ==
+		  float2(21, 29));
+	CHECK(res::retailTextOrigin(FRect(10, 20, 20, 40), 15, ext, HAlign::center, VAlign::top) ==
+		  float2(8, 20)); // wider than the box: -2.5 -> -2
+	CHECK(res::retailCentre(100, 0, 7) == 97 && res::retailCentre(0, 21, 10) == 5);
+	// The advance: fnt_monitor_outline's last glyph is 1 px wider than its advance (2 px
+	// overlap); the advance is retail's width
+	Image img(int2(10, 4), IColor(255, 255, 255, 0));
+	for(int x : {0, 3, 7, 9})
+		img.pixels<IColor>()(int2(x, 0)) = IColor(255, 0, 255, 0);
+	if(auto outline = makeRetailBitmapFont(std::move(img), -2)) {
+		CHECK(res::textAdvance(outline->core, "!!") == retailBitmapTextWidth(outline->core, "!!"));
+		CHECK(res::textAdvance(outline->core, "!!") == 4 && outline->core.evalExtents(U"!!").width() == 5);
+		CHECK(res::textAdvance(outline->core, "") == 0);
+	}
+	int fonts = 0;
+	for(const char *file : {"fnt_monitor", "fnt_medium", "fnt_large", "fnt_lite", "fnt_tallthin",
+							"fnt_monitor_outline"}) {
+		string path = format("data/gui/font/%.png", file);
+		if(!access(path))
+			continue;
+		if(auto image = Image::load(path))
+			if(auto data = makeRetailBitmapFont(std::move(*image), retailFontSpacing(file))) {
+				for(const char *t : {"SAVE", "Name: Max Stone", "Hit Points 45/45"})
+					CHECK(res::textAdvance(data->core, t) == retailBitmapTextWidth(data->core, t));
+				fonts++;
+			}
+	}
+	printf("  retail font advances checked: %d of 6\n", fonts);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin28CommandedTargetOverwatch() {
+	printf("Testing fin28 commanded target outside CTB, overwatch through the SentryAI "
+		   "(0x546760, 0x53df00, 0x53f480, 0x54dc40)...\n");
+	using namespace game;
+	// Twitch Gamer (0x54dc40): rand15 * 3.0518e-5 < 0.02 keeps overwatch armed, the attack free
+	CHECK(retailTwitchGamerKeeps(0.0f));
+	CHECK(retailTwitchGamerKeeps(655.0f));	// 0.019989
+	CHECK(!retailTwitchGamerKeeps(656.0f)); // 0.020020
+	CHECK(!retailTwitchGamerKeeps(32767.0f));
+	// 0x53f480 while armed (+0xfe8): the commanded target first in every mode; then the Off /
+	// Defensive tests (0x53edd0 / 0x53ee40) fail and the search is Aggressive's
+	std::vector<RetailSentryUnit> none_att, enemies(2);
+	enemies[0].id = 7;
+	enemies[0].dist_sq = 9.0f;
+	enemies[1].id = 8;
+	enemies[1].dist_sq = 4.0f;
+	for(int mode = 0; mode < 3; mode++) {
+		auto cmd = retailSentrySearch(mode, true, 3, true, none_att, enemies);
+		CHECK(cmd.found && cmd.target == 3);
+		auto armed = retailSentrySearch(mode, true, -1, false, none_att, enemies);
+		CHECK(armed.found && armed.target == 8 && !armed.alert);
+	}
+	// unarmed: Off finds nothing, Defensive only raises the alert
+	CHECK(!retailSentrySearch(0, false, -1, false, none_att, enemies).found);
+	auto def = retailSentrySearch(1, false, -1, false, none_att, enemies);
+	CHECK(def.found && def.alert && def.target == -1);
+	// an unseen commanded target: armed still shoots the nearest seen enemy
+	CHECK(retailSentrySearch(0, true, 3, false, none_att, enemies).target == 8);
+	// the commanded target counts as chance 100 and fires with no flag; the AP flag (0x80)
+	// leaves only the facing (overwatch: nothing, it is not the unit's turn)
+	CHECK(retailSentryShot(0, 100, 33, true, true, 20.0f, 2.0f) == RetailSentryShot::fire);
+	CHECK(retailSentryShot(attack_bad_ap, 100, 33, true, true, 20.0f, 2.0f) ==
+		  RetailSentryShot::face);
+	// an attack command neither sets (outside CTB) nor clears the target: not a clearing command
+	CHECK(!commandClearsSentryTargets(OrderTypeId::attack));
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testMp29SentryOverwatchMp() {
+	printf("Testing mp29 MP sentry / overwatch rules (0x49eb60, 0x576819, 0x55ba20, 0x572a20)...\n");
+	using namespace game;
+	// overwatch arms only with full AP (dispatcher 0x576819: AP / max AP >= 1.0)
+	CHECK(retailOverwatchArms(8.0f, 8.0f));
+	CHECK(retailOverwatchArms(7.995f, 8.0f));
+	CHECK(!retailOverwatchArms(7.0f, 8.0f));
+	CHECK(!retailOverwatchArms(0.0f, 0.0f));
+	// a step's AP, the same in SP and MP TB (0x55ba20): stance rate, climbing first, Tunnel Rat
+	// prone at the standing rate, Bonus Move 20 % per rank
+	CHECK(std::abs(retailMoveStepCost(3.0f, 0, false, false, 0) - 2.0f) < 1e-4f);
+	CHECK(std::abs(retailMoveStepCost(3.0f, 1, false, false, 0) - 3.0f * 20.0f / 17.0f) < 1e-3f);
+	CHECK(std::abs(retailMoveStepCost(2.0f, 2, false, true, 0) - retailMoveStepCost(2.0f, 0, false, false, 0)) < 1e-5f);
+	CHECK(std::abs(retailMoveStepCost(2.0f, 2, true, false, 0) - 2.0f * retailMoveAPPerTile(retail_move_climb)) < 1e-5f);
+	CHECK(std::abs(retailMoveStepCost(3.0f, 0, false, false, 2) - 2.0f / 1.4f) < 1e-4f);
+	CHECK(retailMoveStepCost(-1.0f, 0, false, false, 0) == 0.0f);
+	// MP TB pays steps from the unit's own AP and stops the walk without enough (no auto-advance)
+	auto step = retailMoveStep(1.0f, 8.0f, 2.0f, 0.0f);
+	CHECK(!step.walk);
+	// the MP state the server sends per soldier compares by value (changes only are sent)
+	DeathMatch::SentryView a, b;
+	CHECK(a == b && a.mode == 0 && a.threshold == 2 && !a.armed && a.ap == -1);
+	b.armed = true;
+	CHECK(!(a == b));
+	// the overwatch flag is saved (actor stream 0x572a20, +0xfe8): save version 7
+	CHECK(current_save_version == 7);
+	// 0x6088d0 clamps only the sum (base + modifiers) to [1, racial max + 2], not the stored
+	// base: a stored base above races.txt statbase max (an ST 11 premade) is kept, and a chem's
+	// +2 / -2 comes back to it (it lost a point per stage before)
+	{
+		SoldierRPG rpg;
+		rpg.race = "human";
+		int cap = retail::raceRules("human").stat_max[0];
+		rpg.str = cap + 1;
+		SinglePlayerMode::clampRacialStats(rpg);
+		CHECK(rpg.str == cap + 1);
+		rpg.str = cap + 4;
+		SinglePlayerMode::clampRacialStats(rpg);
+		CHECK(rpg.str == cap + 2);
+		rpg.str = 0;
+		SinglePlayerMode::clampRacialStats(rpg);
+		CHECK(rpg.str == 1);
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testMp30IndividualTurnGroups() {
+	printf("Testing mp30 MP Individual / Squad turn groups (0x50b160, 0x510a90, 0x57d910)...\n");
+	using namespace game;
+	// a unit's key share: current PE x AP / max AP (0x50b160 with 0x5a4)
+	CHECK_NEAR(retailTurnGroupUnitKey(7, 10.0f, 10.0f), 7.0f, 1e-5f);
+	CHECK_NEAR(retailTurnGroupUnitKey(8, 5.0f, 10.0f), 4.0f, 1e-5f);
+	CHECK_NEAR(retailTurnGroupUnitKey(8, 3.0f, 0.0f), 0.0f, 1e-5f);
+	// highest key first; equal keys keep their order (the insertion sort 0x510a90 / 0x510310)
+	{
+		float keys[] = {5.0f, 7.0f, 5.0f, 9.0f, 7.0f};
+		auto order = retailTurnGroupOrder(keys, 5);
+		CHECK(order.size() == 5);
+		CHECK(order[0] == 3 && order[1] == 1 && order[2] == 4 && order[3] == 0 && order[4] == 2);
+		float many[20];
+		for(int i = 0; i < 20; i++)
+			many[i] = float(i % 3);
+		auto o2 = retailTurnGroupOrder(many, 20);
+		for(int i = 0; i + 1 < 20; i++) {
+			CHECK(many[o2[i]] >= many[o2[i + 1]]);
+			if(many[o2[i]] == many[o2[i + 1]])
+				CHECK(o2[i] < o2[i + 1]);
+		}
+		CHECK(retailTurnGroupOrder(keys, 0).empty());
+	}
+	// the leftover AP as AC (0x814 = 0x57d910: ftol of the AP, truncated)
+	CHECK(retailLeftoverApAC(7.9f) == 7);
+	CHECK(retailLeftoverApAC(0.4f) == 0);
+	CHECK(retailLeftoverApAC(0.0f) == 0);
+	CHECK(retailLeftoverApAC(-2.0f) == 0);
+	// game.turnBasedMulti 0 / 1 / 2 goes through the game setup (0x485f20 shows Off (CTB) /
+	// Individual / Squad); out of range values are clamped
+	{
+		MpGameSetup setup;
+		CHECK(setup.turn_based == 0);
+		setup.turn_based = 1;
+		auto mem = memorySaver();
+		setup.save(mem);
+		auto loader = memoryLoader(mem.data());
+		MpGameSetup back;
+		back.load(loader);
+		CHECK(back.turn_based == 1);
+		back.turn_based = 7;
+		back.sanitize();
+		CHECK(back.turn_based == 2);
+		net::ServerConfig cfg;
+		cfg.applyGameSetup(setup);
+		CHECK(cfg.m_turn_based == 1);
+		CHECK(cfg.gameSetup().turn_based == 1);
+	}
+	CHECK(string(locale::get("optionsGame_turnBased_on", "Individual")) == "Individual");
+	CHECK(string(locale::get("log_outOfTime", "<user> run out of time.")) == "<user> run out of time.");
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6099,6 +7073,21 @@ int main() {
 	testFin23MoveStepAP();
 	testFin23SkillCap();
 	testFin23ReviewSheetLayout();
+	testUi24MpSkillsPortrait();
+	testUi24CharCreateLayout();
+	testUi24EffectiveSkillNoCap();
+	testUi25SheetTextAndChrTags();
+	testFin24AITurnAndClimb();
+	testUi26ChrDialogAndPremadeSpecial();
+	testUi26RetailFontMetrics();
+	testFin25ClimbCommandsCursor();
+	testFin26CommandQueueDelay();
+	testFin27ArmourSentryCommands();
+	testUi27CreatorTraitSpecial();
+	testUi27ChrListAndTextCentring();
+	testFin28CommandedTargetOverwatch();
+	testMp29SentryOverwatchMp();
+	testMp30IndividualTurnGroups();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

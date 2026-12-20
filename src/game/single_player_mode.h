@@ -191,6 +191,11 @@ struct SoldierRPG {
 	vector<int> tag_skills;
 	vector<string> perks;
 	vector<string> traits;
+	// ui25: built in the character creator (new or MODIFY'd prefab). Retail keeps the creator's
+	// build log in the actor's attributes (+0x6c; its first record, type 0, sets the race:
+	// 0x60aee0 / 0x60bd30); the SP character sheet shows SAVE only while that log starts with
+	// a type 0 record (0x45b0a0 -> 0x60aeb0)
+	bool creator_built = false;
 
 	// Persistent gear snapshot
 	string actor_proto = "male";
@@ -591,7 +596,7 @@ class SinglePlayerMode : public GameMode {
 					 bool kick_special = false, const Weapon *for_weapon = nullptr) const;
 	float movementAPCost(float world_dist) const;
 	// Same for a given squad member: his own stance, Tunnel Rat and Bonus Move.
-	float movementAPCost(EntityRef member_ref, float world_dist) const;
+	float movementAPCost(EntityRef member_ref, float world_dist, bool climb = false) const;
 	// Same along the grid path from `from` to `to` (straight + 45-degree diagonal segments,
 	// retail_lab FINDINGS R2.10); prefer this over the distance overload.
 	float movementAPCost(const float3 &from, const float3 &to) const;
@@ -602,6 +607,17 @@ class SinglePlayerMode : public GameMode {
 	void setAutoAttack(EntityRef attacker, EntityRef target, Maybe<AttackMode> mode,
 					   bool kick_special, float ap_cost);
 	void clearAutoAttack(EntityRef attacker) { m_auto_attacks.erase(attacker); }
+	// fin27: SentryAI 0x2c4 (0x53edb0) after a move / pick-up / use command: the commanded target
+	// (the persistent attack) and the current sentry target are dropped
+	void clearSentryTargets(EntityRef unit);
+	// fin28: SentryAI vfunc 0x7fc (0x570be0) for squad slot `pc_index`: always true outside TB /
+	// ITB; in TB / ITB the player side's turn (ITB: this unit's), and not after arming overwatch
+	bool sentryOwnTurn(int pc_index) const;
+	// fin28: retail overwatch (see toggleOverwatch): disarmed when the unit's side's turn starts
+	void disarmOverwatch(EntityRef unit);
+	// fin28: 0x54dc40 when a squad unit's attack fires: disarm (Twitch Gamer roll aside) and give
+	// back `charged_ap` on a Twitch Gamer free attack
+	void onRetailAttack(EntityRef unit, float charged_ap);
 	bool hasAutoAttack(EntityRef attacker) const { return m_auto_attacks.count(attacker) > 0; }
 	EntityRef autoAttackTarget(EntityRef attacker) const {
 		auto it = m_auto_attacks.find(attacker);
@@ -626,7 +642,9 @@ class SinglePlayerMode : public GameMode {
 	// of `step_dist` world units (movementAPCost) comes off the squad member's AP; false: the
 	// move stops before this step (the AP would drop below `reserve`, the Alt-click reserve
 	// +0x102f, or they reached 0). Always true in CTB / real time and for units without a sheet.
-	bool payMoveStep(EntityRef actor, float step_dist, float reserve);
+	// fin24: AI units pay from their enemy-turn AP (enemyTurnAP) on their own turn, the same way
+	// (0x55ba20 charges every actor); `climb`: a ladder step (retail_move_climb rate).
+	bool payMoveStep(EntityRef actor, float step_dist, float reserve, bool climb = false);
 	// fin22 / fin23: whether a TB / ITB move click can take a step at all (else the click shows
 	// "Not enough AP to move"): the AP above `reserve` pay for some of `walk_dist`.
 	bool canStartMove(EntityRef actor, float walk_dist, float reserve) const;
@@ -695,6 +713,9 @@ class SinglePlayerMode : public GameMode {
 	bool isActiveEnemyTurnEntity(EntityRef ref) const;
 	float enemyTurnAP(EntityRef ref) const;
 	bool consumeEnemyTurnAP(EntityRef ref, float cost);
+	// fin24: the BaseAI turn-end test of 0x5128f0 (aiTurnContinues) for an AI unit on its turn;
+	// false: the unit's turn is over (its AP are then 0)
+	bool enemyTurnThink(EntityRef ref, bool busy);
 	// Max AP of an AI unit's turn budget (0 when it has none)
 	float enemyTurnMaxAP(EntityRef ref) const;
 	bool isTurnBasedPlayerTurn() const {
@@ -708,6 +729,7 @@ class SinglePlayerMode : public GameMode {
 
 	bool toggleSneak();
 	bool toggleOverwatch();
+	void endUnitTurnForOverwatch();
 	bool throwGrenade(const float3 &target_pos);
 	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
 	int aimZone(const Actor *actor = nullptr) const;
@@ -977,6 +999,8 @@ class SinglePlayerMode : public GameMode {
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
 	double m_enemy_unit_elapsed = 0.0;
+	double m_enemy_group_move_time = -1.0; // fin24: m_enemy_unit_elapsed when a unit last moved
+	static constexpr double enemy_turn_cap_seconds = 30.0;
 	float m_wm_leg_px = 0.0f, m_wm_travelled_px = 0.0f, m_wm_frame_accum = 0.0f;
 	float m_wm_from_radius = 0.0f, m_wm_to_radius = 0.0f;
 	float2 m_wm_pos, m_wm_target;

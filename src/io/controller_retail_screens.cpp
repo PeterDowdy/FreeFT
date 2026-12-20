@@ -309,7 +309,7 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 	}
 	auto &font = res::getFont("liberation_16");
 	const Color yellow(196, 160, 40), green(60, 248, 0), ink(40, 28, 12);
-	font.draw(canvas, s_pw_title + r.min(), {yellow, ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(font, canvas, s_pw_title + r.min(), {yellow, ColorId::black, HAlign::center, VAlign::center},
 			  mode == PerkWindowState::lose_trait ? text("char_loseTrait", "LOSE A TRAIT") :
 			  mode == PerkWindowState::pick_trait ? text("char_pickTrait", "PICK NEW TRAIT") :
 													text("char_pickPerk", "PICK A PERK"));
@@ -333,20 +333,20 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 		if(const PerkDef *def = PerkDatabase::instance().findPerk(entries[idx]);
 		   def && def->max_ranks > 1 && mode == PerkWindowState::perk)
 			label += stdFormat(" (%d/%d)", rank + 1, def->max_ranks);
-		font.draw(canvas, rr + float2(4.0f, 0.0f),
+		res::drawText(font, canvas, rr + float2(4.0f, 0.0f),
 				  {sel || hover ? Color(255, 255, 255) : green, ColorId::black, HAlign::left,
 				   VAlign::center},
 				  label);
 	}
 	if(entries.empty())
-		font.draw(canvas, s_pw_list + r.min(), {green, ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(font, canvas, s_pw_list + r.min(), {green, ColorId::black, HAlign::center, VAlign::center},
 				  "-");
 	if((int)entries.size() > s_pw_rows) {
 		FRect list = s_pw_list + r.min();
-		font.draw(canvas, FRect(list.ex() - 12.0f, list.y(), list.ex(), list.y() + 14.0f),
+		res::drawText(font, canvas, FRect(list.ex() - 12.0f, list.y(), list.ex(), list.y() + 14.0f),
 				  {scroll > 0 ? green : Color(30, 90, 0), ColorId::black, HAlign::center, VAlign::center},
 				  "^");
-		font.draw(canvas, FRect(list.ex() - 12.0f, list.ey() - 14.0f, list.ex(), list.ey()),
+		res::drawText(font, canvas, FRect(list.ex() - 12.0f, list.ey() - 14.0f, list.ex(), list.ey()),
 				  {scroll + s_pw_rows < (int)entries.size() ? green : Color(30, 90, 0), ColorId::black,
 				   HAlign::center, VAlign::center},
 				  "v");
@@ -377,7 +377,7 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 			img_bottom = ir.ey();
 		}
 		float line_h = float(font.lineHeight());
-		font.draw(canvas, float2(img_right, paper.y() + 4.0f), {ink, Color(0, 0, 0, 0)}, def->name);
+		res::drawText(font, canvas, float2(img_right, paper.y() + 4.0f), {ink, Color(0, 0, 0, 0)}, def->name);
 		float top = paper.y() + 6.0f + line_h;
 		auto width = [&](int n) {
 			return top + n * line_h < img_bottom ? paper.ex() - 4.0f - img_right :
@@ -389,7 +389,7 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 			if(y + line_h > paper.ey())
 				break;
 			float x = y < img_bottom ? img_right : paper.x() + 4.0f;
-			font.draw(canvas, float2(x, y), {ink, Color(0, 0, 0, 0)}, lines[n]);
+			res::drawText(font, canvas, float2(x, y), {ink, Color(0, 0, 0, 0)}, lines[n]);
 		}
 	}
 
@@ -485,7 +485,7 @@ bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
 	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
 	canvas.setMaterial({});
 	canvas.addFilledRect(crt, FColor(0.01f, 0.05f, 0.02f, 0.96f));
-	font.draw(canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f), {Color(50, 245, 65), ColorId::black},
+	res::drawText(font, canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f), {Color(50, 245, 65), ColorId::black},
 			  "TACTICAL MAP - " + title);
 
 	PmapLayout layout = pmapLayout(*minimap, crt);
@@ -531,7 +531,7 @@ bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
 			canvas.setMaterial({});
 		}
 		if(marker.kind == MinimapMarker::enemy && marker.step > 0)
-			font.draw(canvas, FRect(c - float2(10.0f), c + float2(10.0f)),
+			res::drawText(font, canvas, FRect(c - float2(10.0f), c + float2(10.0f)),
 					  {tint, ColorId::black, HAlign::center, VAlign::center}, toString(marker.step));
 	}
 
@@ -547,7 +547,7 @@ bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
 		for(size_t start = 0; start <= wrapped.size() && y < text_rect.ey(); y += 18.0f) {
 			size_t end = wrapped.find('\n', start);
 			string line = wrapped.substr(start, end == string::npos ? string::npos : end - start);
-			font.draw(canvas, float2(text_rect.x(), y), {Color(60, 248, 0), ColorId::black}, line);
+			res::drawText(font, canvas, float2(text_rect.x(), y), {Color(60, 248, 0), ColorId::black}, line);
 			if(end == string::npos)
 				break;
 			start = end + 1;

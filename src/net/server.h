@@ -32,7 +32,8 @@ class ServerConfig {
 	int m_squad_size = 6;
 	float m_time_limit = 900.0f;
 	int m_score_limit = 3;
-	bool m_turn_based = false;
+	// game.turnBasedMulti (core/bos.cfg default 0): 0 Off (CTB), 1 Individual, 2 Squad
+	int m_turn_based = 0;
 	// Clients connecting from 127.0.0.1 may use host commands (set by the GUI HOST dialog)
 	bool m_local_admin = false;
 	int m_point_budget = game::mp_default_game_points;
