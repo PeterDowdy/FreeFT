@@ -2535,6 +2535,11 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 		if(!active_valid) {
 			advanceTurn();
+		} else if(m_tb_group_idx >= 0 && m_tb_group_idx < (int)m_tb_groups.size() &&
+				  !turnGroupHasTurn(m_tb_groups[m_tb_group_idx])) {
+			// mp30: the group's units died on their turn (0x57f080 ends a falling unit's own
+			// turn, 0x5072c0): the next group's turn
+			passTurnGroups();
 		} else if(turnTimeLimit() > 0.0) {
 			m_turn_timer -= time_diff;
 			if(m_turn_timer <= 0.0) {
