@@ -123,8 +123,11 @@ struct SoldierRPG {
 	int aim_zone = 0;
 	// Retail crit injuries (Actor::InjuryBits; arms/legs mirror crippled_arm / crippled_leg)
 	int injuries = 0;
-	// Night Person: PE & IN currently carry the day penalty (-2 from the stored night value)
+	// Night Person: PE & IN currently carry the day penalty (-2 from the stored night value,
+	// less where the [1, racial max + 2] clamp stopped it: night_person_shift = the PE / IN
+	// change actually made; old saves: -2)
 	bool night_person_day = false;
+	int night_person_shift[2] = {-2, -2};
 	bool mutate_used = false; // Mutate! trait swap spent
 	double bleedout_accum = 0.0;
 	double regen_accum = 0.0;

@@ -271,9 +271,11 @@ bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 		effects.emplace_back(std::move(effect));
 		od = &effects.back();
 	}
-	// No clamp (0x57c1d0): Doctor's -15 (0x57ac90) can leave the counter negative, which then
-	// absorbs later doses (it only ticks while > 0, 0x57c39b)
-	od->overdose = od->overdose + points;
+	// Retail bug S4: retail had no floor (0x57c1d0), so Doctor's -15 (0x57ac90) left the counter
+	// negative and it absorbed later doses; fixed: a reduction stops at 0 (the counter only
+	// ticks while > 0, 0x57c39b, and is removed at 0)
+	od->overdose = points < 0 ? max(min(od->overdose, 0), od->overdose + points) :
+								od->overdose + points;
 	bool overdosed = false;
 	if(points > 0 && isOverdosed(rpg)) {
 		overdosed = true;
@@ -320,6 +322,12 @@ RetailCritFailTraits retailCritFailTraits(const SoldierRPG &rpg) {
 		retail::raceFromString(rpg.race) != RetailRace::robot || has("Beta Software");
 	out.doubled = has("Jinxed") || has("Fear the Reaper");
 	return out;
+}
+
+RetailRoll retailMedicRoll(const SoldierRPG &medic, int skill, int d100_a, int d100_b) {
+	auto traits = retailCritFailTraits(medic);
+	return retailSkillRoll(skill, retailDerivedStats(medic).crit_chance, d100_a, d100_b,
+						   traits.doubled, traits.can_crit_fail);
 }
 
 RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed,
@@ -539,9 +547,19 @@ void syncEquipmentEffects(SoldierRPG &rpg, const ArmourProto *armour, RetailEffe
 
 	vector<Pair<string, int>> attribs;
 	for(auto &[name, value] : armour->effects)
-		// STR is applied by effectiveStrength(); the radResistance perk slot is inferred (❓)
-		if(name != "strength" && name != "radResistancePerk")
+		// STR is applied by effectiveStrength(); the radResistance perk slot below
+		if(name != "strength" && name != "radResistancePerk" && name != "radiationResist")
 			attribs.emplace_back(name, value);
+	// Retail bug S8: the armour Effect Perks.radResistance (attribs 85) only raised a perk-rank
+	// slot (stats+0x171) that no code reads, so the Tesla Armour (20) and Reaver Armour Mk II (30),
+	// which set only that field, gave no radiation resistance. In the data the field holds the
+	// armour's rad resistance %: Power 30/30, Adv. Power 40/40, Environmental 50/50 and Mk II 75/65
+	// (radiationResist / radResistancePerk). Fixed: the armour's rad resistance is the larger.
+	int rad = armour->effect("radiationResist"), rad_perk = armour->effect("radResistancePerk");
+	if(rad_perk > 0)
+		rad = max(rad, rad_perk);
+	if(rad)
+		attribs.emplace_back("radiationResist", rad);
 	TimedEffect effect;
 	effect.item = want;
 	effect.stage = TimedEffect::equipment_stage;
@@ -569,11 +587,11 @@ int syncRadiationEffects(SoldierRPG &rpg, RetailEffectHost &host) {
 			break;
 		}
 	if(level > 0) {
-		static const char *names[6] = {"strength",	   "perception", "endurance",
-									   "charisma",	   "intelligence", "agility"};
+		static const char *names[7] = {"strength", "perception",   "endurance", "charisma",
+									   "intelligence", "agility", "luck"};
 		auto pen = retailRadiationPenalty(level);
 		vector<Pair<string, int>> attribs;
-		for(int i = 0; i < 6; i++)
+		for(int i = 0; i < 7; i++) // Luck: retail bug S6 fixed
 			if(pen.special[i])
 				attribs.emplace_back(names[i], pen.special[i]);
 		if(pen.heal_rate)

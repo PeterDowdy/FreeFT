@@ -668,8 +668,9 @@ constexpr float ai_hold_fire_seconds = 1.5f;
 
 // Retail radiation level (0x57ba60): 0 < 100, 1 < 200, 2 < 400, 3 < 600, 4 < 1000, 5 >= 1000
 int retailRadiationLevel(int rads);
-// Stat modifiers of a radiation level (0x57bb50, table 0x8a9110): SPECIAL deltas (Luck never) and
-// healRate. The table's 7th column (-5 / -15 / -20 at levels 3..5) is never applied.
+// Stat modifiers of a radiation level (0x57bb50, table 0x8a9110): SPECIAL deltas and healRate.
+// Retail bug S6: retail never applied the table's 7th column, Luck (-5 / -15 / -20 at levels
+// 3..5); fixed: special[6] is that column.
 struct RetailRadiationPenalty {
 	int special[7];
 	int heal_rate;

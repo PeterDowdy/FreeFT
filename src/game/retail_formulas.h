@@ -77,10 +77,11 @@ int retailForceMemberLevel(int line_level, int main_level);
 // reached only when min == max (quirk kept). rand15 in 0..32767.
 int retailForceMemberCount(int min_units, int max_units, int rand15);
 
-// Type-2 ("long") skill AP in TB / CTB (0x548776, 0x5705f4..0x57067d, 0x55ec61): the cost is
-// pre-paid when the action starts but the pending cost is not cleared, so the skill takes it
-// again when it fires: AP >= cost leaves max(0, AP - 2 x cost) (quirk kept). With fewer AP the
-// action still runs and takes all AP (FINDINGS R3.7: "USE ON 10AP" with 9 AP).
+// Type-2 ("long") skill AP in TB / CTB (0x548776, 0x5705f4..0x57067d, 0x55ec61).
+// Retail bug S1: retail pre-paid the cost when the action started but did not clear the pending
+// cost, so the skill took it again when it fired (AP - 2 x cost); fixed: the cost is charged
+// once, AP - cost. With fewer AP the action still runs and takes all AP (FINDINGS R3.7:
+// "USE ON 10AP" with 9 AP).
 float retailLongSkillAPAfter(float ap, float cost);
 
 // Floating text lifetime (0x4a04a3..0x4a050e): clamp(400 ms x length, 1000, 6000) ms.
@@ -134,9 +135,11 @@ bool retailBluffMasterRoll(int charisma, int rand15);
 // Caught (0x55a29e -> 0x502200 with 5): the victim team's alignment towards the thief's team,
 // a, becomes clamp((a > 3 ? a / 2 : a) - 5, -10, 10). Only for a human thief and an AI victim.
 int retailStealCaughtAlignment(int alignment);
-// Skill XP of 0x55a60b: 15 (clamp(10, 15, 150)) when the item could not be taken from the
-// source (quirk: a successful steal gives no XP).
-constexpr int retail_steal_fail_xp = 15;
+// Steal skill XP: 15 (clamp(10, 15, 150), 0x55a60b). Retail bug S11: 0x55a4f4 jumps to the XP
+// when removing the item from the source *fails* (jne on the result code), so a successful
+// steal gave nothing and a failed removal gave 15 XP. Fixed: 15 XP for a completed move, not
+// from a unit of the thief's own player (that is never a theft and could be repeated freely).
+constexpr int retail_steal_xp = 15;
 
 // Repair on a unit (0x579a0b): the target's Tight Nuts trait (actor+0xd87 = stats+0x13a, trait
 // 23, read at 0x579adc) halves the repairer's skill: (int)(skill * 0.5)

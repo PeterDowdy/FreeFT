@@ -2323,22 +2323,26 @@ static void testAi7NaturalHealingOverdose() {
 	} host;
 	SoldierRPG rpg;
 	rpg.end = 5;
-	// Doctor on a clean patient: the counter goes negative and absorbs the next dose
+	// Doctor on a clean patient: retail left the counter at -15, banking immunity (bug S4);
+	// fixed: it stops at 0, so the next dose counts in full
 	addOverdose(rpg, -15, host);
-	CHECK(overdosePoints(rpg) == -15);
+	CHECK(overdosePoints(rpg) == 0 && rpg.timed_effects.empty());
 	RetailEffectHost &h = host;
-	advanceTimedEffects(rpg, 100.0, h); // no tick while <= 0
-	CHECK(overdosePoints(rpg) == -15);
-	addOverdose(rpg, 20, host);
-	CHECK(overdosePoints(rpg) == 5);
-	addOverdose(rpg, -5, host);
+	advanceTimedEffects(rpg, 100.0, h);
 	CHECK(overdosePoints(rpg) == 0);
-	// Trap disarm XP (0x5d0c22): needs D > Difficulty and the item's xpflag
-	CHECK(retailDisarmXP(true, 60, 25, true) == 60);
-	CHECK(retailDisarmXP(true, 200, 25, true) == 150);
-	CHECK(retailDisarmXP(true, 25, 25, true) == 0); // own side / Skill Roll 0
-	CHECK(retailDisarmXP(false, 60, 25, true) == 0);
-	CHECK(retailDisarmXP(true, 60, 25, false) == 0); // retail map traps: xpflag never set
+	addOverdose(rpg, 20, host);
+	CHECK(overdosePoints(rpg) == 20);
+	addOverdose(rpg, -15, host);
+	CHECK(overdosePoints(rpg) == 5);
+	addOverdose(rpg, -15, host);
+	CHECK(overdosePoints(rpg) == 0);
+	// Trap disarm XP (0x5d0c22): needs D > Difficulty; retail also needed an xpflag no trap has
+	// (bug S10); fixed: XP unless already given
+	CHECK(retailDisarmXP(true, 60, 25, false) == 60);
+	CHECK(retailDisarmXP(true, 200, 25, false) == 150);
+	CHECK(retailDisarmXP(true, 25, 25, false) == 0); // own side / Skill Roll 0
+	CHECK(retailDisarmXP(false, 60, 25, false) == 0);
+	CHECK(retailDisarmXP(true, 60, 25, true) == 0); // XP already given
 	g_passed++; printf("  PASS\n"); }
 
 // ai7: retail Aggression flee gate (0x51b3ea): no MoveFlee while damage < aggression/10.
@@ -2520,9 +2524,13 @@ static void testRules8NaturalHealInjuries() {
 	CHECK(A::naturalHealInjuries(all, 1.0, false, 1, 5, 0.01f) ==
 		  (A::injury_arms | A::injury_legs));
 	CHECK(A::naturalHealInjuries(A::injury_legs, 1.0, false, 1, 5, 0.01f) == A::injury_right_leg);
-	// Cancerous Growth: no roll; t just above 1 heals two slots (quirk)
+	// Cancerous Growth: no roll; retail healed two slots at t just above 1 (bug S5); fixed: one
+	// per heal step, trunc(t + 0.5)
 	CHECK(A::naturalHealInjuries(A::injury_arms | A::injury_legs, 1.02, true, 1, 1, 0.99f) ==
+		  (A::injury_left_arm | A::injury_legs));
+	CHECK(A::naturalHealInjuries(A::injury_arms | A::injury_legs, 2.1, true, 1, 1, 0.99f) ==
 		  A::injury_legs);
+	CHECK(A::naturalHealInjuries(A::injury_arms, 0.7, true, 1, 1, 0.99f) == A::injury_left_arm);
 	CHECK(A::naturalHealInjuries(A::injury_arms, 1.0, true, 1, 1, 0.99f) == A::injury_left_arm);
 	// healRate * t > 1000 also heals
 	CHECK(A::naturalHealInjuries(A::injury_blinded, 1.0, false, 1001, 1, 0.99f) == 0);
@@ -2929,9 +2937,9 @@ static void testRules9BinaryAnswers() {
 					CHECK(u.member->endurance > 0);
 				}
 	}
-	// Type-2 skills charge twice (0x5705f4 + 0x55ec61)
-	CHECK(retailLongSkillAPAfter(10.0f, 4.0f) == 2.0f);
-	CHECK(retailLongSkillAPAfter(10.0f, 6.0f) == 0.0f);
+	// Type-2 skills: retail charged twice (0x5705f4 + 0x55ec61); bug S1 fixed: once
+	CHECK(retailLongSkillAPAfter(10.0f, 4.0f) == 6.0f);
+	CHECK(retailLongSkillAPAfter(10.0f, 6.0f) == 4.0f);
 	CHECK(retailLongSkillAPAfter(9.0f, 10.0f) == 0.0f);
 	// Floating text 0x4a04a3: clamp(400 ms x length, 1 s, 6 s)
 	CHECK(retailFloatingTextSeconds(1) == 1.0f);
@@ -3166,7 +3174,9 @@ static void testAi10DemeanourBodies() {
 	auto p2 = retailRadiationPenalty(2), p4 = retailRadiationPenalty(4);
 	CHECK(p2.special[0] == -1 && p2.special[5] == -1 && p2.heal_rate == -3 && p2.special[2] == 0);
 	CHECK(p4.special[1] == -3 && p4.special[4] == -1 && p4.special[5] == -5 && p4.heal_rate == -10);
-	CHECK(retailRadiationPenalty(5).special[6] == 0 && retailRadiationPenalty(0).heal_rate == 0);
+	// Luck column: retail never applied it (bug S6); fixed: -5 / -15 / -20 at levels 3..5
+	CHECK(retailRadiationPenalty(5).special[6] == -20 && retailRadiationPenalty(0).heal_rate == 0);
+	CHECK(retailRadiationPenalty(3).special[6] == -5 && p4.special[6] == -15 && p2.special[6] == 0);
 	// NPC skills with radiation penalties: level 2 (AG -1), level 3 (ST -2, AG -2)
 	string npc = "6 7 6 4 6 6 5 25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
 	int v = -1;
@@ -3616,7 +3626,7 @@ static void testMp11StealRepairLevelUp() {
 	CHECK(retailStealCaughtAlignment(10) == 0);
 	CHECK(retailStealCaughtAlignment(3) == -2);
 	CHECK(retailStealCaughtAlignment(-8) == -10);
-	CHECK(retail_steal_fail_xp == 15);
+	CHECK(retail_steal_xp == 15); // bug S11: for a completed steal (retail: a failed take)
 
 	// Repair on a Tight Nuts unit: (int)(skill * 0.5)
 	CHECK(retailRepairSkill(75, true) == 37 && retailRepairSkill(75, false) == 75);
@@ -4162,8 +4172,8 @@ static void testMp12ClockScreensSteal() {
 	old_back.load(old_loader);
 	CHECK(old_back.team_auto && !old_back.is_host && old_back.is_ready);
 
-	// Steal (decoded 0x4d9a60 / 0x494760 / 0x557500): failed take +15 XP
-	CHECK(retail_steal_fail_xp == 15);
+	// Steal (decoded 0x4d9a60 / 0x494760 / 0x557500): +15 XP
+	CHECK(retail_steal_xp == 15); // bug S11: for a completed steal (retail: a failed take)
 	g_passed++; printf("  PASS\n"); }
 
 // ai13: AI weapon evaluation / Working Zone / alignment drift (catalogue §5f.2, §5g)
@@ -5127,8 +5137,8 @@ void testBlk1MpEffectsTraps() {
 	owner.owner = true;
 	owner.traps_skill = 10; // chance -10: a plain failure, still disarmed on the own side
 	CHECK(retailDisarmTrap(owner, 30, 99, &d) == RetailDisarmOutcome::disarmed);
-	// Disarm XP needs the trap item's xpflag: none for player-set traps either
-	CHECK(retailDisarmXP(true, 60, 20, false) == 0);
+	// Disarm XP: retail needed an xpflag no trap has (bug S10); fixed: player-set traps give it
+	CHECK(retailDisarmXP(true, 60, 20, false) == 60);
 	g_passed++; printf("  PASS\n"); }
 
 // blk2: ladder landings (mission06 Nuka truck / mission12 pump house) and the retail
@@ -6968,6 +6978,40 @@ static void testMp30IndividualTurnGroups() {
 	printf("  PASS\n");
 }
 
+
+// Retail-bugfix line, character rules (bugs S2, S5, S14)
+static void testBugfixCharacterRules() {
+	printf("testBugfixCharacterRules\n");
+	// S2: the medic roll's critical bit is the roll's real critical (retail: always set).
+	// LK 10 -> Critical Chance 10; skill 50, d100 30: margin 20 -> critical iff d100_b <= 12
+	SoldierRPG medic;
+	medic.lck = 10;
+	int crit = retailDerivedStats(medic).crit_chance;
+	auto r = retailMedicRoll(medic, 50, 30, 2 + crit);
+	CHECK(r.success && r.critical);
+	r = retailMedicRoll(medic, 50, 30, 3 + crit);
+	CHECK(r.success && !r.critical);
+	// failure: critical only when d100_b <= 1 - margin / 10 - crit / 5 (margin -40: 3)
+	r = retailMedicRoll(medic, 20, 60, 3);
+	CHECK(!r.success && r.critical);
+	r = retailMedicRoll(medic, 20, 60, 50);
+	CHECK(!r.success && !r.critical);
+	// First Aid range doubled only on a critical
+	int lo, hi;
+	retail::firstAidHealRange(100, 0, false, lo, hi);
+	CHECK(lo == 26 && hi == 43);
+	// Doctor without a critical: the lowest injured slot only (slot order 1..8)
+	using A = Actor;
+	CHECK(A::firstInjurySlot(A::injury_left_leg | A::injury_right_leg) == 7);
+	CHECK(A::firstInjurySlot(A::injury_right_arm | A::injury_blinded) == 3);
+	CHECK(A::injurySlotBit(8) == A::injury_right_leg && A::injurySlotBit(6) == A::injury_winded2);
+	CHECK(A::firstInjurySlot(0) == 0 && A::injurySlotBit(0) == 0);
+	// S14: Night Person by day stays within [1, racial max + 2] (retail: past it)
+	CHECK(retail::nightPersonDayValue(6, 10) == 4);
+	CHECK(retail::nightPersonDayValue(2, 10) == 1);
+	CHECK(retail::nightPersonDayValue(1, 10) == 1);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7088,6 +7132,7 @@ int main() {
 	testFin28CommandedTargetOverwatch();
 	testMp29SentryOverwatchMp();
 	testMp30IndividualTurnGroups();
+	testBugfixCharacterRules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

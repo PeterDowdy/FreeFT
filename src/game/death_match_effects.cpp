@@ -398,8 +398,8 @@ string DeathMatchServer::disarmMpTrap(int client_id, Actor &user, const SoldierR
 			m_world.addNewEntity<ItemEntity>(user.pos(), item, 1);
 		user.replicate();
 	}
-	// Disarm XP needs the trap item's xpflag, which no trap sets (retail quirk, ai7): none
-	if(int xp = retailDisarmXP(true, diff, params.difficulty, /*xpflag*/ false); xp > 0)
+	// Retail bug S10: disarm XP needed an xpflag no trap has (ai7); fixed: XP as the rule says
+	if(int xp = retailDisarmXP(true, diff, params.difficulty, /*xp_given*/ false); xp > 0)
 		addMpXP(user.ref(), xp);
 	m_mp_traps.erase(m_mp_traps.begin() + best);
 	return fillReason("trapDisarm", "<user> disarmed the <thing>.", name, thing);

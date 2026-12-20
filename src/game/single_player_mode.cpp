@@ -900,6 +900,9 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "      <crippled_arm>" << (s.crippled_arm ? 1 : 0) << "</crippled_arm>\n";
 		file << "      <injuries>" << s.injuries << "</injuries>\n";
 		file << "      <night_person_day>" << (s.night_person_day ? 1 : 0) << "</night_person_day>\n";
+		if(s.night_person_day)
+			file << "      <night_person_shift>" << s.night_person_shift[0] << " "
+				 << s.night_person_shift[1] << "</night_person_shift>\n";
 		file << "      <mutate_used>" << (s.mutate_used ? 1 : 0) << "</mutate_used>\n";
 		file << "      <unconscious>" << (s.unconscious ? 1 : 0) << "</unconscious>\n";
 		if(s.bleedout_accum > 0.0)
@@ -1308,6 +1311,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				cur_soldier.injuries = atoi(val.c_str());
 			} else if(extractXmlTag(line, "night_person_day", val)) {
 				cur_soldier.night_person_day = atoi(val.c_str()) != 0;
+			} else if(extractXmlTag(line, "night_person_shift", val)) {
+				sscanf(val.c_str(), "%d %d", &cur_soldier.night_person_shift[0],
+					   &cur_soldier.night_person_shift[1]);
 			} else if(extractXmlTag(line, "mutate_used", val)) {
 				cur_soldier.mutate_used = atoi(val.c_str()) != 0;
 			} else if(extractXmlTag(line, "unconscious", val)) {
@@ -3330,6 +3336,9 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 //   item's "xpflag" (byte +0x189) is clear, and the flag is then set: an item gives repair XP
 //   once. <amount> (formatter 0x62e0e0: result+8 = -1, so result+0x18 = the XP) is the XP
 //   given: "... repaired for 15 points of damage." the first time, "for 0" afterwards.
+//   Retail bug S12 (the xpflag read the other way round here than at the Lockpick / Science /
+//   disarm sites): this site's reading, "XP given", is the intended one; those sites now read
+//   it the same way (S9, S10), so this code is unchanged.
 // `store` puts the repaired item back where it came from (hand, pack or the ground).
 string SinglePlayerMode::repairItemWith(Actor *user, const Item &item,
 										const std::function<bool(const Item &)> &store) {
@@ -3887,8 +3896,8 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 		return "";
 	auto &src = const_cast<ActorInventory &>((plant ? thief : victim)->inventory());
 	auto &dst = const_cast<ActorInventory &>((plant ? victim : thief)->inventory());
-	// A stack no longer there: retail pays the AP and rolls anyway; the failed remove gives the
-	// thief 15 XP (0x55a4f4 -> 0x55a60b, quirk)
+	// A stack no longer there: retail pays the AP and rolls anyway; the failed remove gave the
+	// thief 15 XP (0x55a4f4 -> 0x55a60b, retail bug S11; fixed: no XP)
 	bool stale = !src.isValidId(inv_idx) || src[inv_idx].item.isDummy() || src[inv_idx].count <= 0;
 	if(stale && inv_idx < 0)
 		return "";
@@ -3947,10 +3956,8 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 		}
 		return line("log_stealCaught", "<user> was caught stealing.");
 	}
-	if(stale) {
-		awardXP(retail_steal_fail_xp, nullptr, thief->ref());
+	if(stale) // retail bug S11: retail gave 15 XP here; fixed: no XP
 		return "";
-	}
 	// 0x55a442..0x55a5eb: take the stack from the source, give it to the target; if the target
 	// cannot take it, it goes back to the source
 	src.remove(inv_idx, count);
@@ -3958,6 +3965,8 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 		src.add(item, count);
 		return "Inventory full.";
 	}
+	if(!same_player) // retail bug S11: retail gave no XP for a successful steal; fixed
+		awardXP(retail_steal_xp, nullptr, thief->ref());
 	thief->replicate();
 	victim->replicate();
 	return "";
@@ -5901,8 +5910,8 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	if(outcome == RetailDisarmOutcome::disarmed) {
 		best_trap->setActive(false);
 		m_detected_traps.erase(best_trap->ref().index());
-		// Map traps carry no xpflag (default false), so retail awards nothing here
-		int xp = retailDisarmXP(true, diff, params.difficulty, /*xpflag*/ false);
+		// Retail bug S10: retail needed an xpflag no trap has, so it awarded nothing; fixed
+		int xp = retailDisarmXP(true, diff, params.difficulty, /*xp_given*/ false);
 		if(xp > 0)
 			awardXP(xp, "Trap disarmed", actor->ref()); // Reason XP: the user only (0x62d940)
 		// (FreeFT's invented "recover a Frag Grenade at Traps >= 55" is removed)
@@ -6035,9 +6044,9 @@ bool SinglePlayerMode::toggleNearbySwitch(bool science_skill) {
 				return true;
 			}
 			m_trigger_vm.useScriptObject(best_switch->tag());
-			// 0x5ba520: XP only when the switch's xpflag is set; the flag is set either way
-			// (retail quirk: the first successful use of a switch gives no XP)
-			if(takeObjectXPFlag(best_switch->ref()))
+			// 0x5ba520 xpflag. Retail bug S9: XP only when the flag was already set, so the first
+			// use gave none; fixed: XP for the first success only (the flag means "XP given")
+			if(!takeObjectXPFlag(best_switch->ref()))
 				awardXP(retailSkillXP(max(difficulty, 25)), "Science", actor->ref());
 			pushToast(locale::get("log_usedScience", "Console activated."));
 			return true;
@@ -8418,14 +8427,28 @@ const PlayableCharacter *SinglePlayerMode::pcAt(int index) const { return pc(PCI
 void SinglePlayerMode::updateNightPerson(SoldierRPG &rpg) {
 	// Retail Night Person: +1 PE & IN at night, -1 by day (doNightPerson). The trait's stored
 	// SPECIAL holds the night bonus; by day PE & IN are 2 lower.
+	// Retail bug S14: 0x6088d0 added the +-1 after the [1, racial max + 2] clamp, so it could
+	// take PE / IN past the cap or below 1. The trait text lists it with the other trait
+	// modifiers, which all go before the clamp; fixed: the day value stays within the clamp
+	// (night_person_shift keeps the change made, so night restores exactly the night value).
 	bool want_day = retailHasTrait(rpg, "Night Person") && !isNight();
 	if(want_day == rpg.night_person_day)
 		return;
 	int old_special[7];
 	retailSpecial(rpg, old_special);
-	int delta = want_day ? -2 : 2;
-	rpg.per += delta;
-	rpg.intel += delta;
+	const auto &race = retail::raceRules(rpg.race);
+	int *stats[2] = {&rpg.per, &rpg.intel};
+	for(int i = 0; i < 2; i++) {
+		int stat = i == 0 ? 1 : 4;
+		if(want_day) {
+			int day = retail::nightPersonDayValue(*stats[i], race.stat_max[stat]);
+			rpg.night_person_shift[i] = day - *stats[i];
+			*stats[i] = day;
+		} else {
+			*stats[i] -= rpg.night_person_shift[i];
+			rpg.night_person_shift[i] = -2;
+		}
+	}
 	rpg.night_person_day = want_day;
 	retailRebaseSkills(rpg, old_special);
 }
@@ -9170,12 +9193,12 @@ void SinglePlayerMode::tick(double time_diff) {
 									 retail_alignment_kill_target :
 									 retail_alignment_kill_other);
 		}
-		// Squadmates count too (retail: "Gained 1 experience points." for killing one): a PC's
-		// XP Reward is the default 1 floor, scaled by its own level
+		// Retail bug S13: squadmates counted too ("Gained 1 experience points." for killing one),
+		// although Squad::OnKill (0x4e05c8) means to skip units of the squad's own team; fixed:
+		// no kill XP for a squad member (its XP still sets the level for Rabid below)
 		int victim_xp = 0;
 		if(SoldierRPG *victim_rpg = soldierRPGForEntity(actor->ref())) {
 			victim_xp = victim_rpg->xp;
-			kill_xp += retailKillXP(actor->xpReward(), victim_rpg->xp);
 		} else {
 			sscanf(actor->retailUnarmed().c_str(), "%d", &victim_xp);
 			kill_xp += retailKillXP(*actor);
@@ -10627,12 +10650,14 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 		trpg->unconscious = false; // 0x57a8f5: revive, +15 XP
 		xp += 15;
 	}
-	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
+	int d100_a = std::rand() % 100 + 1;
+	auto roll = retailMedicRoll(*rpg, skill, d100_a, std::rand() % 100 + 1);
+	bool success = roll.success, crit = roll.critical; // retail bug S2: crit was always set
 	string msg;
 	if(!doctor) {
 		if(success) {
 			int lo, hi;
-			retail::firstAidHealRange(skill, healer, true, lo, hi);
+			retail::firstAidHealRange(skill, healer, crit, lo, hi);
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
 			adjustActorHP(target, min(v, missing));
 			if(trpg)
@@ -10641,6 +10666,8 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 			msg = int(target->hitPoints()) >= max_hp ?
 					  reason("healFull", "<thing> was fully healed.") :
 					  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		} else if(!crit) {
+			msg = reason("healFail", "<user> failed to heal <thing>.");
 		} else {
 			// Critical failure (0x57a2b9): a random slot 1..7 is injured by the injure vfunc
 			// 0x410 (0x54fa30), which fails if the slot is already set. Slot 6 is a second
@@ -10664,7 +10691,7 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 		}
 	} else if(success) {
 		bool had_bandages = trpg && trpg->bandages > 0;
-		if(crippled) {
+		if(crippled && crit) {
 			// all locations at once on a critical roll (healAllCripples), 15 XP each
 			int count = 0;
 			for(int b = Actor::injury_concussed; b <= Actor::injury_left_leg; b <<= 1)
@@ -10672,17 +10699,27 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 			target->clearInjuries();
 			xp += 15 * count;
 			msg = reason("healAllCripples", "Healed all cripples on <thing>.");
+		} else if(crippled) {
+			// 0x57ab2b: without a critical the slot loop stops after the first healed slot
+			// (retail bug S2: never reached in retail), 15 XP, reason.txt healLocation
+			int slot = Actor::firstInjurySlot(injuries);
+			target->healInjuries(Actor::injurySlotBit(slot));
+			xp += 15;
+			msg = reason("healLocation", "<location_string> was healed.", 0,
+						 combat_text::locationName("Humanoid", slot));
 		}
-		if(!had_bandages && !crippled) {
-			adjustActorHP(target, missing); // 0x57abc3: full heal, 30 XP
+		if(crit && !had_bandages && !crippled) {
+			adjustActorHP(target, missing); // 0x57abc3: full heal (critical only), 30 XP
+			// Retail bug S3: 0x57ac0c decremented unconditionally, so the counter went to -1
+			// and gave an extra First Aid use; fixed: it stops at 0
 			if(trpg)
-				trpg->bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
+				trpg->bandages = max(0, trpg->bandages - 1);
 			xp += 30;
 			msg = reason("healFull", "<thing> was fully healed.");
 		} else {
 			// 0x57ac75: no missing-HP check here (the heal is then 0, XP still clamped to 15)
 			if(trpg) {
-				trpg->bandages--;
+				trpg->bandages = max(0, trpg->bandages - 1); // bug S3: not below 0
 				// 0x57ac90: the patient's overdose counter (actor+0x29d) drops by 15, unclamped
 				SoldierEffectHost host(*this, m_world, target, *trpg,
 									   combat_text::actorName(target));
@@ -10699,6 +10736,8 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 							  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
 			msg = msg.empty() ? heal : msg + " " + heal;
 		}
+	} else if(!crit) {
+		msg = reason("healFail", "<user> failed to heal <thing>."); // 0x57afb5
 	} else {
 		// Failure on a critical roll damages the patient 1..9 HP (0x57aeae; measured 9)
 		int dmg = std::rand() % 9 + 1;
@@ -10723,10 +10762,12 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 	int skill = (rpg ? rpg->skills[int(SkillId::lockpick)] : 30) + itemSkillBonus(user, "lockpick");
 	int xp_value = 0;
 	string msg = applyLockpick(target, skill, combat_text::actorName(user), xp_value);
-	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
-	// when the object's xpflag is already set, and the flag is set either way. Map objects start
-	// with 0, so the first successful pick of an object gives no XP and later ones do.
-	if(xp_value > 0 && takeObjectXPFlag(target->ref()))
+	// xpflag (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0). Retail bug S9: retail
+	// gave XP only when the object's xpflag was already set (and set it either way); map objects
+	// start with 0, so the first pick gave nothing, later ones did, and lock / unlock repeats
+	// farmed XP. Fixed: the flag means "XP given", as the item Repair site 0x5c2730 reads it:
+	// XP for the first success on an object (unlock or lock), none after, so no relock XP.
+	if(xp_value > 0 && !takeObjectXPFlag(target->ref()))
 		awardXP(retailSkillXP(xp_value), "Lockpick", user->ref());
 	return msg;
 }
@@ -10757,7 +10798,7 @@ string SinglePlayerMode::applyLockpick(Entity *target, int skill, const string &
 							   "<user> failed to pick the lock on the <thing>. It seems very difficult.") :
 						  line("log_lockpickFail", "<user> failed to pick the lock on the <thing>.");
 	if(!locked) {
-		// Locking: Difficulty = max(D, 10), XP clamp(15, 15, 150) when xpflag
+		// Locking: Difficulty = max(D, 10), XP 15 (0x5ad784; only while the xpflag is clear)
 		int new_diff = max(roll.margin, 10);
 		if(door) {
 			door->setLocked(true);
