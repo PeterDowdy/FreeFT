@@ -3330,8 +3330,9 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 // - failure -> log_repairFail;
 // - success: vfunc 0x1b4 clears Broken, log_repair; clamp(15, 15, 150) = 15 XP only while the
 //   item's "xpflag" (byte +0x189) is clear, and the flag is then set: an item gives repair XP
-//   once. <amount> (formatter 0x62e0e0: result+8 = -1, so result+0x18 = the XP) is the XP
-//   given: "... repaired for 15 points of damage." the first time, "for 0" afterwards.
+//   once. Retail bug U3: <amount> (formatter 0x62e0e0: result+8 = -1, so result+0x18 = the
+//   XP) was the XP given, so a second repair said "repaired for 0 points of damage"; fixed:
+//   <amount> is the repair amount itself (15, the value the XP clamp is fed) on every repair.
 // `store` puts the repaired item back where it came from (hand, pack or the ground).
 string SinglePlayerMode::repairItemWith(Actor *user, const Item &item,
 										const std::function<bool(const Item &)> &store) {
@@ -3339,6 +3340,7 @@ string SinglePlayerMode::repairItemWith(Actor *user, const Item &item,
 	if(!rpg || user->isDead() || item.isDummy())
 		return "";
 	int xp = 0;
+	const int amount = 15; // the item repair amount (0x5c2730 feeds 15 to the XP clamp)
 	auto line = [&](const char *key, const char *fallback) {
 		string text = locale::get(key, fallback);
 		auto sub = [&](const string &tag, const string &val) {
@@ -3347,7 +3349,7 @@ string SinglePlayerMode::repairItemWith(Actor *user, const Item &item,
 		};
 		sub("<user>", combat_text::actorName(user));
 		sub("<thing>", item.name());
-		sub("<amount>", toString(xp));
+		sub("<amount>", toString(amount));
 		return text;
 	};
 	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
@@ -3359,7 +3361,7 @@ string SinglePlayerMode::repairItemWith(Actor *user, const Item &item,
 	Item fixed = item;
 	fixed.setBroken(false);
 	if(!item.xpFlag()) {
-		xp = retailSkillXP(15);
+		xp = retailSkillXP(amount);
 		fixed.setXpFlag(true);
 	}
 	if(!store(fixed))
@@ -6551,7 +6553,8 @@ void SinglePlayerMode::placeArrivingSquad(bool with_vehicle) {
 	// 0x644 (0x4f5980: slot + 1 for a unit, 100 for a vehicle, so the vehicle is last) and each
 	// takes the spawn formation slot of its list index (retailSpawnSlotOffset). Riders keep
 	// their place inside; everybody else goes through the ring search 0x506660 -> 0x506820 ->
-	// 0x505c20 from the slot (the slot itself is never tested), members on foot before the
+	// 0x505c20 from the slot (the slot itself is never tested; retail bug E4 fixed: for the
+	// vehicle it is), members on foot before the
 	// vehicle. 0x505c20 tests the entity's registered box: the sprite bbox around the cell
 	// (retailCentredBox), against tiles and the other entities' boxes. Afterwards the entity
 	// faces away from the spawn point (0x717860 on pos - spawn). veh17 measured it in bunkers
@@ -6667,9 +6670,10 @@ void SinglePlayerMode::placeArrivingSquad(bool with_vehicle) {
 	}
 	if(!vehicle)
 		return;
+	// retail bug E4 fixed: the vehicle's slot itself is tested first (retail: from ring 1)
 	float3 start = slotPos((int)arriving.size()), pos = start;
 	if(!retailRingSearch(start, float3(retailVehicleSpriteBox(canonicalVehicleType(type))), 128,
-						 occupied, pos))
+						 occupied, pos, true))
 		pos = start;
 
 	m_vehicle.active = true;

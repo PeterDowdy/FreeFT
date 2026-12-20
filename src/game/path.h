@@ -43,6 +43,8 @@ class Path {
 
 	float length() const;
 	float length(const PathPos &) const;
+	// The length of the ladder climbs (isClimb segments) in the path
+	float climbLength() const;
 
   private:
 	vector<int3> m_nodes;

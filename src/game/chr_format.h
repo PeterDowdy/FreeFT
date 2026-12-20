@@ -174,6 +174,11 @@ bool ntfsNameLess(const string &a, const string &b);
 // Gifted premades) stands. mp_dc04: ST 11 + Bruiser 2 = 13. `traits`: .chr ids or names
 void retailPremadeSpecial(const int base[7], const string &race, const vector<string> &traits,
 						  int out[7]);
+// Retail bug E7: several MP premades have a base SPECIAL outside the creator rules (mp_go02 PE
+// 15 over the ghoul max 14, mp_ra04 human ST 11, five Gifted premades with CH 0), hidden only
+// by the current-value clamp. Fixed: a loaded base (<special base="1">) is clamped to the
+// race's [statbase min, max] (races.txt), the range the creator allows
+void premadeBaseSpecialInRange(int base[7], const string &race);
 // ui25: the name plate of the character sheets (0x45d9d0 -> 0x64f5d0): the actor's Name, else
 // locale name_<Display Name>. Pool premades have no retail Name (their FreeFT name is the
 // Display Name), so they show the locale name ("Stein" for mp_hm04)
@@ -239,6 +244,13 @@ int soldierMaxHitPoints(const CustomSoldierDef &);
 bool sameSoldierSheet(const CustomSoldierDef &, const CustomSoldierDef &);
 // The soldier's sprite colours: `colors` with the HAIR / SKIN / OTHER picks applied
 SpriteColors soldierColors(const CustomSoldierDef &);
+// Retail bug U5 fix: the creator applies the entry each HAIR / SKIN / OTHER list shows on open,
+// so a pick of -1 (not picked) becomes the shown entry
+inline void creatorShownColorPicks(int picks[3], const int shown[3]) {
+	for(int i = 0; i < 3; i++)
+		if(picks[i] < 0)
+			picks[i] = shown[i] < 0 ? 0 : shown[i];
+}
 // Splits "a;b;c" retail item lists
 vector<string> splitItemList(Str list);
 

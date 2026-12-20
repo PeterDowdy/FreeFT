@@ -333,7 +333,11 @@ void Controller::updateBackgroundMusic(double time_diff) {
 	   !(desired != m_bgm_track && musicKeyIsBattle(m_bgm_track))) { // battle end: stinger first
 		auto rand15 = []() { return rand() & 0x7fff; };
 		auto startEnv = [&](int variant) {
-			if(startTrack(tracks[0] + (variant == 1 ? "1.mp3" : "2.mp3")))
+			// retail bug E3 fixed: a missing variant file plays the other one
+			variant = retail_media::envMusicVariant(
+				variant, !resolveMusicFile(tracks[0] + "1.mp3").empty(),
+				!resolveMusicFile(tracks[0] + "2.mp3").empty());
+			if(variant && startTrack(tracks[0] + (variant == 1 ? "1.mp3" : "2.mp3")))
 				m_bgm_env.onBaseStarted(m_bgm_clock, rand15);
 		};
 		if(desired != m_bgm_track) {

@@ -1493,9 +1493,12 @@ static void testRetailBattleMusic() {
 	CHECK(retailBattleTrack("mission20.xml", robots) == "MX_BA_ROB"); // 5.0 vs 3.6
 	vector<string> reavers = {"reaver_male", "ghoul"};
 	CHECK(retailBattleTrack("mission15.xml", reavers) == "MX_BA_REA");
-	// Retail quirk: the argmax loop starts at track 1, so raiders alone give GEN
+	// Retail bug U8 fixed: the argmax loop started at track 1, so raiders alone gave GEN; now
+	// the raiders' family (track 0) plays
 	vector<string> raiders = {"raider_male", "raider_huge"};
-	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_GEN");
+	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_RAI");
+	vector<string> raider_tie = {"raider_male", "male"}; // 1.1 RAI vs 1.0 TRI
+	CHECK(retailBattleTrack("mission02.xml", raider_tie) == "MX_BA_RAI");
 
 	g_passed++;
 	printf("  PASS\n");
@@ -2564,10 +2567,14 @@ static void testMp9RetailMpRules() {
 		CHECK(opt.lightingHour() == want[t]);
 	}
 	opt.time_of_day = 5;
+	bool seen23 = false;
 	for(int seed = 0; seed < 200; seed++) {
 		int h = opt.lightingHour(seed * 7919);
-		CHECK(h >= 0 && h <= 22);
+		CHECK(h >= 0 && h <= 23);
+		seen23 |= h == 23;
 	}
+	// retail bug P3 fixed: Random can give 23:00 (retail rand15 % 23 never did)
+	CHECK(seen23 && opt.lightingHour(23) == 23 && opt.lightingHour(24) == 0);
 
 	// Character value (0x607e20): race base + XP term; skills and perks cost nothing
 	CustomSoldierDef human;
@@ -3359,7 +3366,7 @@ static void testWorld10RetailWorld() {
 	CHECK(near(climbSpeedFactor("characters/LeatherMale", true), 0.5714f));
 	CHECK(near(climbSpeedFactor("characters/Mutant", true), 0.5714f));
 	CHECK(near(climbSpeedFactor("characters/Mutant", false), 0.3810f));
-	CHECK(near(climbSpeedFactor("characters/RaiderMaleHuge", true), 0.0571f)); // retail data
+	CHECK(near(climbSpeedFactor("characters/RaiderMaleHuge", true), 0.5714f)); // retail bug E2 fixed (0.0571)
 	CHECK(climbSpeedFactor("characters/Pipboy", false) > climbSpeedFactor("characters/Pipboy", true));
 	CHECK(near(climbSpeedFactor("no such sprite", true), 0.5714f));
 
@@ -4593,8 +4600,11 @@ static void testAi15AttackCheckHandSwap() {
 	CHECK(retailWeaponHasAmmo(true, 0, 0) && !retailWeaponHasAmmo(false, 0, 5));
 	// CombatResultMessage 0x624cf0: the lowest flag wins
 	CHECK(retailAttackFlagKey(0) == nullptr);
-	CHECK(string(retailAttackFlagKey(attack_bad_weapon | attack_bad_range)) == "CombatBadWeapon");
-	CHECK(string(retailAttackFlagKey(attack_too_close)) == "CombatTooClose");
+	// retail bug U2 fixed: the keys combat.txt has (retail asked for CombatBadWeapon etc.)
+	CHECK(string(retailAttackFlagKey(attack_bad_weapon | attack_bad_range)) == "CombatFailBadWeapon");
+	CHECK(string(retailAttackFlagKey(attack_too_close)) == "CombatFailTooClose");
+	CHECK(string(retailAttackFlagKey(attack_bad_stats)) == "CombatFailBadStats");
+	CHECK(string(retailAttackFlagKey(attack_too_injured)) == "CombatFailTooInjured");
 	CHECK(string(retailAttackFlagKey(attack_blocked | attack_bad_ap)) == "CombatFailIsBlocked");
 
 	// SentryAI 0x53fed0: CanUse first; 0x40 not ready; 0x08 ready only with a reload; others
@@ -4677,13 +4687,14 @@ static void testMp14ConnectingGate() {
 	players[1].spawned = true;
 	g = mpStartGateStep(g, players);
 	CHECK(g.released && g.started);
-	// A held player whose RECRUITS ran out (back in the lobby, no squad) still holds the release
+	// Retail bug P2 fixed: a held player whose RECRUITS ran out (back in the lobby, no squad)
+	// no longer holds the release (retail: until he left or was kicked)
 	vector<MpGatePlayer> timed_out(2);
 	timed_out[0].has_squad = true;
 	timed_out[1].in_lobby = true;
 	g = mpStartGateStep(held, timed_out);
-	CHECK(!g.released && !g.started);
-	timed_out.pop_back(); // he leaves (or is kicked): the gate opens (0x63da00)
+	CHECK(g.released && !g.started);
+	timed_out.pop_back(); // he leaves (or is kicked): nothing changes (0x63da00)
 	g = mpStartGateStep(g, timed_out);
 	CHECK(g.released && !g.started);
 	timed_out[0].spawned = true;
@@ -4983,6 +4994,18 @@ static void testVeh17RetailArrivalPlacement() {
 		boxes.back() = retailCentredBox(spawn + float3(1.0f, 0.0f, -9.0f), float3(22, 11, 22));
 		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
 		CHECK(rel(out) == float2(-2.5f, 0.5f));
+		// retail bug E4 fixed: with test_start (the vehicle's arrival) a free slot is used
+		// itself; a blocked one falls back to the rings as before
+		float3 ring_out;
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied,
+							   ring_out));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out,
+							   true));
+		CHECK(out == ring_out); // the slot is blocked here (the member on foot)
+		boxes = {floor_box};
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("APC")), 128, occupied, out,
+							   true));
+		CHECK(rel(out) == float2(-1.5f, 0.0f) && out.y == 2.0f);
 		// no free cell within the rings: false (0x4f6720 then keeps the slot itself)
 		boxes = {floor_box, FBox(0.0f, 2.0f, 0.0f, 400.0f, 40.0f, 400.0f)};
 		CHECK(!retailRingSearch(slot(3), float3(16, 6, 16), 8, occupied, out));
@@ -6464,7 +6487,9 @@ static void testUi26ChrDialogAndPremadeSpecial() {
 			pgo04 = &p;
 	}
 	CHECK(pd04 && pd04->special[0] == 13 && pd04->special[5] == 10);
-	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
+	// retail bug E7 fixed: mp_go04's base CH 0 is clamped to the ghoul's 1, + Gifted = 2
+	// (retail: 0 + 1 = 1)
+	CHECK(pgo04 && pgo04->special[3] == 2 && pgo04->special[4] == 13);
 	// A leveled premade keeps retail's SPECIAL (outside the creator's limits): the server
 	// accepts it by its premade origin (premadeSpecialOrigin), a custom one is checked
 	if(pd04) {
@@ -7008,6 +7033,62 @@ static void testMp30IndividualTurnGroups() {
 	printf("  PASS\n");
 }
 
+// ---- retail-bugfix line, bfu: UI / text (U1-U8) ------------------------------------------------
+
+static void testBugfixUiText() {
+	printf("Testing bugfix UI / text (U2 CombatFail keys, U4 ladder path cursor AP)...\n");
+	using namespace game;
+	// U2: every attack-check flag shows a key combat.txt has
+	for(int bit = 0; bit < 11; bit++)
+		CHECK(string(retailAttackFlagKey(1 << bit)).rfind("CombatFail", 0) == 0);
+	// U4: a path of 6 tiles on the ground plus a 9-unit ladder climb (1.5 tiles): the climb part
+	// is priced at the climb rate, the walk part at the walking rate (retail priced it all at
+	// the walking rate from the ground)
+	{
+		float t = world_units_per_retail_tile;
+		int ti = int(t);
+		Path path({int3(0, 0, 0), int3(6 * ti, 0, 0), int3(6 * ti, 9, 0)});
+		CHECK(std::abs(path.climbLength() - 9.0f) < 0.001f);
+		CHECK(std::abs(path.length() - (6.0f * t + 9.0f)) < 0.001f);
+		float walk = path.length() - path.climbLength();
+		float cost = retailMoveStepCost(walk / t, 0, false, false, 0) +
+					 retailMoveStepCost(path.climbLength() / t, 0, true, false, 0);
+		float expect = 6.0f * retailMoveAPPerTile(0) + 9.0f / t * retailMoveAPPerTile(retail_move_climb);
+		CHECK(std::abs(cost - expect) < 0.001f);
+		CHECK(cost > retailMoveStepCost(path.length() / t, 0, false, false, 0));
+		Path flat({int3(0, 0, 0), int3(4 * ti, 0, 0)});
+		CHECK(flat.climbLength() == 0.0f);
+	}
+	// U7: Jax (recruits/hm05.ent) has the tags his description names (retail: Babs's)
+	{
+		const retail::Recruit *jax = nullptr;
+		for(int i = 0; i < retail::g_recruit_count; i++)
+			if(string(retail::g_recruits[i].ent) == "hm05.ent")
+				jax = &retail::g_recruits[i];
+		CHECK(jax && string(jax->name) == "Jax");
+		CHECK(jax->tags[0] == int(SkillId::small_guns) && jax->tags[1] == int(SkillId::big_guns) &&
+			  jax->tags[2] == int(SkillId::energy_weapons) && jax->tags[3] == -1);
+	}
+	// U5: on open, an unpicked list takes the entry it shows; a real pick stays
+	{
+		int picks[3] = {-1, 3, -1}, shown[3] = {0, 3, 2};
+		creatorShownColorPicks(picks, shown);
+		CHECK(picks[0] == 0 && picks[1] == 3 && picks[2] == 2);
+		CustomSoldierDef def;
+		int shown0[3] = {0, 0, 0};
+		creatorShownColorPicks(def.color_picks, shown0);
+		SpriteColors applied = soldierColors(def);
+		auto same = [](const SegmentColor &a, const SegmentColor &b) {
+			return a.rgb == b.rgb && a.amount == b.amount && a.desat == b.desat;
+		};
+		CHECK(same(applied[SpriteSegment::hair], retailHairColors()[0]));
+		CHECK(same(applied[SpriteSegment::skin], retailSkinColors()[0]));
+		CHECK(same(applied[SpriteSegment::team], retailOtherColors()[0]));
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
+
 // Retail-bugfix line, AI rows A13-A24 (docs/retail-bugfixes.md)
 static void testBugfixAiAttackAndSentry() {
 	printf("testBugfixAiAttackAndSentry\n");
@@ -7048,6 +7129,38 @@ static void testBugfixAiAttackAndSentry() {
 	printf("  PASS\n");
 }
 
+// ---- retail-bugfix line, bfu: engine / data (E1-E7) --------------------------------------------
+
+static void testBugfixEngineData() {
+	printf("Testing bugfix engine / data (E2 climb speed, E3 env music pick, E7 premade SPECIAL)...\n");
+	using namespace game;
+	// E2: RaiderMaleHuge climbs like the other humans (retail .spr: a tenth of that)
+	CHECK(std::abs(climbSpeedFactor("characters/RaiderMaleHuge", true) -
+				   climbSpeedFactor("characters/RaiderMaleLarge", true)) < 1e-4f);
+	CHECK(std::abs(climbSpeedFactor("characters/RaiderMaleHuge", false) - 0.5714f) < 1e-4f);
+	// E3: a missing "2" (an _SP1 base) plays "1"; both present: the pick stands
+	CHECK(retail_media::envMusicVariant(2, true, false) == 1);
+	CHECK(retail_media::envMusicVariant(1, true, false) == 1);
+	CHECK(retail_media::envMusicVariant(2, true, true) == 2);
+	CHECK(retail_media::envMusicVariant(1, false, true) == 2);
+	CHECK(retail_media::envMusicVariant(1, false, false) == 0);
+	// E7: a premade base outside the creator rules is clamped to the race's [min, max]
+	{
+		int go02[7] = {5, 15, 5, 1, 5, 6, 5};
+		premadeBaseSpecialInRange(go02, "ghoul");
+		CHECK(go02[1] == retail::raceRules("ghoul").stat_max[1]);
+		int ra04[7] = {11, 5, 5, 0, 5, 5, 5};
+		premadeBaseSpecialInRange(ra04, "human");
+		CHECK(ra04[0] == 10 && ra04[3] == retail::raceRules("human").stat_min[3]);
+		for(const auto &p : mpPremadePool()) {
+			const auto &rules = retail::raceRules(p.race);
+			for(int i = 0; i < 7; i++)
+				CHECK(p.base_special[i] >= rules.stat_min[i] && p.base_special[i] <= rules.stat_max[i]);
+		}
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
 static void testBugfixAiKickTauntsWaypoints() {
 	printf("testBugfixAiKickTauntsWaypoints\n");
 	// A17: a unit holding a weapon does not swap to the empty other hand's natural attack;
@@ -7279,6 +7392,8 @@ int main() {
 	testBugfixCombatStatusPenalty();
 	testBugfixBfwItemsWorldMap();
 
+	testBugfixUiText();
+	testBugfixEngineData();
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
 }

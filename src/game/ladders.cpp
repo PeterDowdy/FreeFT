@@ -39,7 +39,9 @@ namespace {
 		{"characters/Power", 0.5714f, 0.5714f},
 		{"characters/RaiderFemale", 0.6122f, 0.5714f},
 		{"characters/RaiderMale", 0.5357f, 0.5357f},
-		{"characters/RaiderMaleHuge", 0.0571f, 0.0571f},
+		// Retail bug E2: RaiderMaleHuge's climb sequences move 0.0571 of its walk speed, a tenth
+		// of every other human sprite's 0.5714 (a decimal slip in the .spr data); fixed: 0.5714
+		{"characters/RaiderMaleHuge", 0.5714f, 0.5714f},
 		{"characters/RaiderMaleLarge", 0.5714f, 0.5714f},
 		{"characters/ReaverFemale", 0.5714f, 0.5714f},
 		{"characters/ReaverMale", 0.5714f, 0.5714f},
@@ -128,6 +130,22 @@ void LadderMap::build(const TileMap &tile_map, const vector<int3> *climbable) {
 			kept.push_back(m_columns[n]);
 		}
 	m_columns = std::move(kept);
+	// Retail bug E1: a column whose foot has no tile top under or next to it (within the foot
+	// drop) hangs in the air; links() lets it reach down to the floor under it
+	for(auto &col : m_columns) {
+		const IBox &c = col.box;
+		col.foot_in_air = true;
+		for(int n = 0; n < tile_map.size() && col.foot_in_air; n++) {
+			const auto &obj = tile_map[n];
+			if(!obj.ptr || isClimbable(obj))
+				continue;
+			IBox b = encloseIntegral(obj.bbox);
+			if(b.x() > c.ex() + 3 || b.ex() < c.x() - 3 || b.z() > c.ez() + 3 || b.ez() < c.z() - 3)
+				continue;
+			if(b.ey() <= c.y() + 1 && b.ey() >= c.y() - 4)
+				col.foot_in_air = false;
+		}
+	}
 	vector<pair<int, int>> tiles;
 	for(auto [tile, col] : m_tile_columns)
 		if(remap[col] != -1)
@@ -160,6 +178,8 @@ bool LadderMap::isLanding(const IBox &box) const {
 
 // A ladder's lowest segment may end this far above the floor under it
 static constexpr int max_foot_drop = 4;
+// Retail bug E1 fix: how far a ladder whose foot hangs in the air reaches down to a floor
+static constexpr int max_foot_reach = 64;
 
 // Best stand position for an agent next to the column at the given floor height
 static bool findStand(const NaviMap &navi, const IBox &col, int floor_y, int probe_y,
@@ -208,8 +228,15 @@ const vector<LadderMap::Link> &LadderMap::links(const NaviMap &navi) const {
 		// ladder ends a little above the floor (mission16 4, mission19 3 units) the unit lands
 		// on that floor. Ladders ending higher up (fire escapes 9 units above the street,
 		// mission19's 45 units up a wall) or leading to no floor at the top stay unusable.
+		// Retail bug E1: two mission19 ladders, (648,60,327) and (656,64,294), end 45 units
+		// above the ground with no floor under them, so retail could not use them; fixed: a
+		// ladder with no floor at its foot reaches down to the floor under it (the climb starts
+		// there).
 		if(!findStand(navi, box, box.y(), box.y() + 1, 2, bottom, bq) &&
-		   !findStand(navi, box, box.y(), box.y() + 1, max_foot_drop, bottom, bq))
+		   !findStand(navi, box, box.y(), box.y() + 1, max_foot_drop, bottom, bq) &&
+		   !(m_columns[c].foot_in_air &&
+			 findStand(navi, box, box.y(), box.y() + 1, max_foot_reach, bottom, bq) &&
+			 bottom.y < box.y()))
 			continue;
 		if(!findStand(navi, box, box.ey(), box.ey() + 2, 3, top, tq))
 			continue;

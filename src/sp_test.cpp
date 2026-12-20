@@ -455,7 +455,7 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 		rpg.ap = 100.0f;
 		string msg = sp.repairItem(actor, inv.handItem(0));
 		check(msg.find("does not need") != string::npos, "repairing a sound weapon: doesn't need");
-		// xpflag (item byte +0x189): 15 XP the first time only; <amount> is the XP given
+		// xpflag (item byte +0x189): 15 XP the first time only; <amount> is the repair amount (15) every time (U3)
 		check(inv.handItem(0).xpFlag(), "the repaired weapon has its xpflag set");
 		check(actor->breakEquippedWeapon() && inv.weapon().isBroken() && inv.weapon().xpFlag(),
 			  "breaking it again keeps the xpflag");
@@ -466,8 +466,9 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 			msg = sp.repairItem(actor, inv.handItem(0));
 		}
 		check(!inv.weapon().isBroken() && rpg.xp == xp_before &&
-				  msg.find(" 0 ") != string::npos,
-			  (string("second repair of the item: no XP, \"repaired for 0 points\" (") + msg + ")")
+				  msg.find(" 15 ") != string::npos,
+			  (string("second repair of the item: no XP, \"repaired for 15 points\" (retail bug U3 "
+					  "fixed; retail said 0) (") + msg + ")")
 				  .c_str());
 		// An item on the ground (an ItemEntity): repaired where it lies, XP once
 		Item ground_item = inv.handItem(0);
@@ -786,7 +787,7 @@ static int testAi15AttackCheck(World &world, Actor *actor, SoldierRPG &rpg) {
 		inv.equipHand(inv.find(stim), 0, 1);
 		inv.setActiveHand(0);
 		check(actor->retailAttackFlags(none, *target) & attack_bad_weapon,
-			  "stimpak in the active hand: attack flag 0x04 (CombatBadWeapon)");
+			  "stimpak in the active hand: attack flag 0x04 (CombatFailBadWeapon)");
 		world.sendOrder(new AttackOrder(Maybe<AttackMode>(), target->ref()), ref);
 		for(int i = 0; i < 5; i++)
 			world.simulate(1.0 / 60.0);
@@ -1693,14 +1694,16 @@ int testBunkerVehicles(const string &map_name) {
 		}
 		ok = ok && walkers == (walker_at ? 1 : 0);
 		float3 o = v.pos - spawn;
-		check(ok, format("% %: % lands at (% %) facing % deg, on foot: % (retail % %)", type,
+		check(ok, format("% %: % lands at (% %) facing % deg, on foot: % (want % %)", type,
 						 what, type, -o.z / 4.0f, -o.x / 4.0f, v.dir_angle * 180.0f / pi, walker,
 						 veh_at.x, veh_at.y));
 	};
-	// Empty bunker (R5.1, R6.4 B02)
-	checkArrival("APC", none, float2(-1.75f, -0.25f), none, "empty bunker");
-	checkArrival("Hummer", none, float2(-1.75f, -0.25f), none, "empty bunker");
-	checkArrival("Tank", none, float2(-1.75f, -0.25f), none, "empty bunker");
+	// Empty bunker (R5.1, R6.4 B02). Retail bug E4 fixed: the slot itself is tested first, so
+	// the APC / Hummer / Tank land on slot 3, (-1.5, 0) (retail: the first ring-1 cell,
+	// (-1.75, -0.25)); Scout / Buggy keep retail's spots (the member on foot is in the slot)
+	checkArrival("APC", none, float2(-1.5f, 0.0f), none, "empty bunker");
+	checkArrival("Hummer", none, float2(-1.5f, 0.0f), none, "empty bunker");
+	checkArrival("Tank", none, float2(-1.5f, 0.0f), none, "empty bunker");
 	checkArrival("Scout", none, float2(-2.25f, 0.75f), float2(-1.0f, -1.75f), "empty bunker");
 	checkArrival("Buggy", none, float2(-2.0f, 0.5f), float2(-1.0f, -1.75f), "empty bunker");
 	// Bunker Alpha with its APC parked or moved (R6.4: measured in B01 only)
@@ -2504,8 +2507,9 @@ int testArrivals(const string &map_name, bool verbose) {
 		int seats = string(vehicle) == "Buggy" ? 2 : 3;
 		float3 vs = slot(k);
 		float vd = distance(float2(veh.pos.xz()), float2(vs.xz()));
+		// retail bug E4 fixed: the vehicle may keep its slot cell (retail: never, ring 1 first)
 		check(veh.active && riders == min(seats, k) && int(veh.passenger_pcs.size()) == riders &&
-				  vd > 0.5f && vd < 48.0f && facesAway(veh.pos, veh.dir_angle),
+				  vd < 48.0f && facesAway(veh.pos, veh.dir_angle),
 			  format("% arrives with % inside at slot % + ring search (% off), % on foot", vehicle,
 					 riders, k, vd, walkers));
 		// FreeFT no longer parks the squad's vehicle as a zone near the spawn
@@ -4577,18 +4581,25 @@ int testLadders(const string &map_name, bool verbose) {
 		actor = world->refEntity<Actor>(aref); // (replaced by the armour swaps)
 		break;
 	}
-	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the
-	// retail data (no tile top between the ground at y 15 and the foot at y 60 / 64)
-	for(int c = 0; c < ladders.columnCount(); c++)
-		if(!ladders.link(*navi, c)) {
-			int3 m = ladders.column(c).box.min();
-			bool mid_air = toLower(map_name) == "mission19.xml" &&
-						   (m == int3(648, 60, 327) || m == int3(656, 64, 294));
-			printf("    no stand position%s: %s\n", mid_air ? " (retail foot in mid-air)" : "",
-				   ladders.describeUnlinked(*navi, c).c_str());
-			if(!mid_air)
+	// Every ladder must be usable. Retail bug E1 fixed: mission19's two whose foot hangs in the
+	// air in the retail data (no tile top between the ground at y 15 and the foot at y 60 / 64)
+	// reach down to the ground
+	for(int c = 0; c < ladders.columnCount(); c++) {
+		int3 m = ladders.column(c).box.min();
+		bool mid_air = toLower(map_name) == "mission19.xml" &&
+					   (m == int3(648, 60, 327) || m == int3(656, 64, 294));
+		if(mid_air) {
+			auto *l = ladders.link(*navi, c);
+			printf("    retail bug E1 (foot in mid-air): %s\n",
+				   l ? format("reaches the floor at y %", l->bottom.y).c_str() : "no link");
+			if(!l || l->bottom.y >= m.y)
 				failures++;
 		}
+		if(!ladders.link(*navi, c)) {
+			printf("    no stand position: %s\n", ladders.describeUnlinked(*navi, c).c_str());
+			failures++;
+		}
+	}
 	printf("  %-24s %d ladders, %d with stand positions, %d climbed, %d failed\n",
 		   map_name.c_str(), ladders.columnCount(), (int)links.size(), climbed, failures);
 	return failures;

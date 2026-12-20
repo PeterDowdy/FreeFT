@@ -65,6 +65,7 @@ class SaveLoadScreen {
 	// For tests: the open popup (0 none, 1 message, 2 confirm, 3 edit), its text / edit text,
 	// whether DELETE is greyed, and the selected entry's slot ("" = New Save Game)
 	int popupKind() const { return (int)m_popup.kind; }
+	bool popupEditFocused() const { return m_popup.kind == Popup::edit && m_popup.edit_focused; }
 	const string &popupText() const { return m_popup.kind == Popup::edit ? m_popup.edit_text : m_popup.text; }
 	bool deleteGreyed() const;
 	string selectedSlot() const;
@@ -96,8 +97,9 @@ class SaveLoadScreen {
 	struct Popup {
 		enum Kind { none, message, confirm, edit } kind = none;
 		string title, text, edit_text;
-		// Retail Description field (R6.2): typing goes nowhere until the field is clicked; the
-		// click selects the whole text and the first key replaces it
+		// Retail Description field (R6.2): a click selects the whole text and the first key
+		// replaces it. Retail bug U6 (typing went nowhere until that click) is fixed: openPopup
+		// opens the field focused with its text selected
 		bool edit_focused = false, edit_select_all = false;
 		std::function<void()> on_ok;
 	};

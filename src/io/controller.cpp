@@ -3720,9 +3720,12 @@ static string stripRetailColorTags(const string &in) {
 	return out;
 }
 
-float Controller::walkDistance(const Actor *actor, const float3 &target, bool *found) const {
+float Controller::walkDistance(const Actor *actor, const float3 &target, bool *found,
+							   float *climb) const {
 	if(found)
 		*found = false;
+	if(climb)
+		*climb = 0.0f;
 	if(!actor)
 		return 0.0f;
 	// Retail grid length (straight + 45-degree segments, as SinglePlayerMode::movementAPCost(from,
@@ -3732,20 +3735,27 @@ float Controller::walkDistance(const Actor *actor, const float3 &target, bool *f
 	if(from == m_walk_cache_from && to == m_walk_cache_to) {
 		if(found)
 			*found = m_walk_cache_found;
+		if(climb)
+			*climb = m_walk_cache_climb;
 		return m_walk_cache_len;
 	}
 	Path path;
-	float len = straight;
+	float len = straight, climb_len = 0.0f;
 	// (the unit's own tile counts as reached: retail 0x55aff0 returns 0 there, no number)
 	bool has_path = from == to || (m_world->findPath(path, from, to, actor->ref()) && !path.empty());
-	if(has_path && !path.empty())
+	if(has_path && !path.empty()) {
 		len = max(straight, path.length());
+		climb_len = min(len, path.climbLength());
+	}
 	m_walk_cache_from = from;
 	m_walk_cache_to = to;
 	m_walk_cache_len = len;
+	m_walk_cache_climb = climb_len;
 	m_walk_cache_found = has_path;
 	if(found)
 		*found = has_path;
+	if(climb)
+		*climb = climb_len;
 	return len;
 }
 
@@ -5021,8 +5031,8 @@ void Controller::onInput(const InputEvent &event) {
 					showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
 					return;
 				}
-			// Retail 0x610d20 flag 0x04: a non-weapon item in the active hand (the exe asks for
-			// "CombatBadWeapon", combat.txt only has CombatFailBadWeapon)
+			// Retail 0x610d20 flag 0x04: a non-weapon item in the active hand (retail bug U2: the
+			// exe asked for the missing "CombatBadWeapon"; fixed: combat.txt CombatFailBadWeapon)
 			if(!(mode && *mode == AttackMode::kick)) {
 				const Item &held = actor->inventory().handItem(actor->inventory().activeHand());
 				if(!held.isDummy() && held.type() != ItemType::weapon) {
@@ -5041,7 +5051,7 @@ void Controller::onInput(const InputEvent &event) {
 			}
 			if(actor->tooCloseFor(w, resolveAttackMode(actor, mode),
 								  entity ? entity->pos() : target_pos)) {
-				showHudNotification("Target is too close.");
+				showHudNotification(locale::get("CombatFailTooClose", "Target is too close."));
 				return;
 			}
 			int click_ap_cost = 0;
@@ -6814,14 +6824,18 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
 		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
-			// fin25: retail 0x55aff0 prices the whole path at the factor of the unit's state
-			// now (climbing 1.0 while it hangs on a ladder, else its stance's; no Alt reserve)
-			// and shows int(AP) - int(AP - cost - 0.01), or no number and an unreachable
-			// cursor when the AP do not cover it (retailMoveCursorAP)
+			// fin25: retail 0x55aff0 shows int(AP) - int(AP - cost - 0.01), or no number and
+			// an unreachable cursor when the AP do not cover it (retailMoveCursorAP; no Alt
+			// reserve). Retail bug U4: it priced the whole path at ONE factor from the unit's
+			// state now, so a ladder path from the ground showed the walking cost; fixed: the
+			// path is priced as the move pays it (0x55ba20, per step): its ladder climbs at
+			// the climb rate, the rest at the unit's stance rate.
 			// fin26: no path to the cursor point: 0x55aff0 returns -1 (no number, unreachable)
 			bool has_path = false;
-			float walk = walkDistance(pc_actor, wpos, &has_path);
-			float ap_cost = sp->movementAPCost(pc_actor->ref(), walk, pc_actor->isClimbing());
+			float climb = 0.0f;
+			float walk = walkDistance(pc_actor, wpos, &has_path, &climb);
+			float ap_cost = sp->movementAPCost(pc_actor->ref(), walk - climb, false) +
+							sp->movementAPCost(pc_actor->ref(), climb, true);
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(pc_actor->ref());
 			if(rpg) {
 				int shown = retailMoveCursorAP(rpg->ap, ap_cost, has_path);

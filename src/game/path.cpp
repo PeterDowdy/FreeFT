@@ -155,6 +155,14 @@ float Path::length() const {
 	return out;
 }
 
+float Path::climbLength() const {
+	float out = 0.0f;
+	for(int n = 1; n < (int)m_nodes.size(); n++)
+		if(isClimbSegment(m_nodes[n - 1], m_nodes[n]))
+			out += distance((float3)m_nodes[n - 1], (float3)m_nodes[n]);
+	return out;
+}
+
 float Path::length(const PathPos &pos) const {
 	if(!isValid(pos))
 		return 0.0f;

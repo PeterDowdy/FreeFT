@@ -79,10 +79,11 @@ inline float mpConnectDotX(int i) { return 331.0f + 10.0f * float(i); }
 // - a client reporting its squad in (0xcd, 0x63e010) sets record+3; 0x63e0d0 then sends the
 //   start message 0xce once (session+0xa6) when each held player has it: the CONNECTING lists
 //   close (client 0x632c50).
-// A player leaving before the start (0x63da00) is dropped and both checks run again. Nothing
-// else clears record+5 before the game ends (0x63efe0), so a player whose RECRUITS ran out
-// (squad_outOfTime, result 0x10: no squad sent, back to the game setup lobby) still holds the
-// others until he leaves or the host kicks him from the list (retail quirk, kept).
+// A player leaving before the start (0x63da00) is dropped and both checks run again. Retail
+// bug P2: nothing else cleared record+5 before the game ended (0x63efe0), so a player whose
+// RECRUITS ran out (squad_outOfTime, result 0x10: no squad sent, back to the game setup lobby)
+// held the others until he left or the host kicked him; fixed: such a player (in_lobby) holds
+// neither check.
 struct MpGatePlayer {
 	bool has_squad = false; // record+2
 	bool spawned = false;	// record+3 (its squad is in the world)

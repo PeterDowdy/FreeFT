@@ -9,8 +9,8 @@ says what that means, where the rules come from, and which known differences are
 * **Retail quirks and bugs are parity.** Odd retail behaviour is kept on purpose. Examples: the
   critical-table column-walk bug, the completed-missions count raised twice, XP for squadmate kills, no
   XP carried over between multiplayer games, the left-arm-only cripple term, the Chauchat's 0-0
-  damage, the once-per-object `xpflag` rule, the empty mission 1 failure text, "repaired for 0
-  points", and the uninitialised HP drawn for faces in world-map saves. Fixes for retail bugs go
+  damage, the once-per-object `xpflag` rule, the empty mission 1 failure text, and the
+  uninitialised HP drawn for faces in world-map saves. Fixes for retail bugs go
   to `main`, never to `retail-parity`.
 * **FreeFT-only features are removed.** Examples: FreeFT's mechanic screen and vehicle fuel,
   free roaming / camping / terrain on the world map, the ending-choice dialog, the synthetic

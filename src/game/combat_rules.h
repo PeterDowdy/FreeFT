@@ -710,9 +710,10 @@ inline bool aiFleeAllowedByAggression(int aggression, float hp, float max_hp) {
 // actor vfunc 0x4c8; empty Hand1 = punch +0xf9e, empty Hand2 = kick +0xfa6, 0x5581a0). They are
 // bytes 3-4 of its 5-byte result (byte 0: the hit chance of 0x615e80 / 0x617b90 / 0x619610,
 // which add flag 0x10 for a target outside the fire cone). CombatResultMessage (0x624cf0) shows
-// the combat.txt key of the lowest set flag. The exe keys for 0x04 / 0x100 / 0x200 / 0x400
-// ("CombatBadWeapon", "CombatBadStats", "CombatTooInjured", "CombatTooClose") are not in
-// combat.txt, which has CombatFailBadWeapon = "Not a weapon, or valid weapon mode.".
+// the combat.txt key of the lowest set flag. Retail bug U2: the exe keys for 0x04 / 0x100 /
+// 0x200 / 0x400 ("CombatBadWeapon", "CombatBadStats", "CombatTooInjured", "CombatTooClose")
+// are not in combat.txt; fixed: the CombatFail* keys combat.txt has for them
+// (CombatFailBadWeapon = "Not a weapon, or valid weapon mode.", CombatFailBadStats, ...).
 enum RetailAttackFlag : int {
 	attack_blocked = 0x001,		 // something on the line of fire (0x6e73e0 / 0x519a10)
 	attack_target_dead = 0x002,	 // CombatFailIsDead
@@ -722,7 +723,7 @@ enum RetailAttackFlag : int {
 	attack_bad_target = 0x020,	 // CombatFailBadTarget
 	attack_bad_sequence = 0x040, // animation state (actor vfuncs 0x378 / 0x37c)
 	attack_bad_ap = 0x080,		 // AP (0x5a0) < the mode's AP cost (0x698)
-	attack_bad_stats = 0x100,	 // CombatBadStats (not set by 0x610d20)
+	attack_bad_stats = 0x100,	 // CombatFailBadStats (not set by 0x610d20)
 	attack_too_injured = 0x200,	 // arms (0x434 / 0x438) or 0x450
 	attack_too_close = 0x400,	 // minimum range (0x6e4) > distance
 };
@@ -969,8 +970,9 @@ int retailLeftoverApAC(float ap);
 // +0xebe is set): cost = length / ((stat +0xda6 * 0.2 + 1) * f) + 0.01. No Alt reserve is
 // counted. It returns -1 when cost > AP (no number; the cursor's +0x1d9 "reachable" flag is
 // cleared) or there is no path, else int(AP) - int(AP - cost): the whole AP the move uses up
-// (the number is drawn when > 0). `move_cost` is the path's AP at that factor
-// (SinglePlayerMode::movementAPCost with climb = the unit's isClimbing()). fin26: `has_path`
+// (the number is drawn when > 0). Retail bug U4 (one factor for the whole path) is fixed:
+// `move_cost` is the path's AP as the move pays it, its ladder climbs (Path::climbLength) at
+// the climb rate and the rest at the stance rate (Controller cursor code). fin26: `has_path`
 // false (no path to the point) gives -1 whatever the cost, where FreeFT showed the straight line's.
 int retailMoveCursorAP(float ap, float move_cost, bool has_path = true);
 

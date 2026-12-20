@@ -74,13 +74,25 @@ struct EnvMusicScheduler {
 	void onBaseStarted(double now, int (*rand15)());
 };
 
+// Retail bug E3: the environment base pick is <family> + (rand % 2 + 1), and for a family with
+// only a "1" file (an _SP1 base: MX_ENV_*_SP1 has no _SP2) half the picks played nothing.
+// Fixed: a picked variant whose file is missing falls back to the other one; 0 if neither
+// exists.
+inline int envMusicVariant(int picked, bool has_1, bool has_2) {
+	bool has_picked = picked == 2 ? has_2 : has_1;
+	if(has_picked)
+		return picked;
+	bool has_other = picked == 2 ? has_1 : has_2;
+	return has_other ? 3 - picked : 0;
+}
+
 // Retail race index (tables/races.txt order, 0..45) of a FreeFT actor proto id ("raider_male",
 // "robot_behemoth", "male:metal_armour", ...); -1 if unknown
 int retailRaceIndex(Str actor_proto);
 // Battle track stem (MX_BA_*) chosen like BOS.exe 0x476dc0 / 0x4f4ab0: every foe adds its
-// race's weight (table at 0x8a82a0) to one of the 9 tracks; the heaviest of tracks 1..8 wins,
-// GEN on ties and without foes (track 0, RAI, is never picked by the retail loop);
-// mission26 always plays FIN.
+// race's weight (table at 0x8a82a0) to one of the 9 tracks; the heaviest track wins, GEN on
+// ties and without foes; mission26 always plays FIN. Retail bug U8 (the retail loop started at
+// track 1, so track 0, RAI, never played) is fixed: all 9 tracks compete.
 string retailBattleTrack(Str map_name, CSpan<string> foe_protos);
 
 // ---- Speech nodes & voice-over -----------------------------------------------------------
