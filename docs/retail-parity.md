@@ -51,7 +51,10 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 ### Open at the time of writing
 
-None.
+| Area | Difference | Next step |
+|---|---|---|
+| Multiplayer | Sentry modes: retail gives human MP squads the same SentryAI as in single player (0x4e0130), so Defensive / Aggressive and the threshold act in multiplayer. In this port MP units always use Off (an attack command's commanded target is followed). | A sentry-mode message to the server and per-unit sentry state there. |
+| Multiplayer | Overwatch in MP turn-based games: retail's overwatch command has no multiplayer test (0x576819). This port's MP turn-based mode has no per-unit turns and no overwatch command. | Per-unit turns and AP in MP turn-based games, then the overwatch message. |
 
 ### FreeFT's own formats and tools
 
