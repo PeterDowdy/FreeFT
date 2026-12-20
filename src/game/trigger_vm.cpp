@@ -1284,11 +1284,21 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 			brains.push_back(brain);
 	}
 
-	if(lo == "player priority - aggression" || lo == "player priority - kill player") {
-		// Kill Player (0x67e600) calls controller vfunc 0x1d8 = 0x528330, the Aggression
-		// setter: it only changes the Aggression (retail quirk)
+	if(lo == "player priority - aggression") {
 		for(auto *brain : brains)
 			brain->setAggression(op.v);
+	} else if(lo == "player priority - kill player") {
+		// Kill Player (0x67e600): fields Player, Kill Player and With Urgency (0-10), like Kill
+		// Unit's. Retail bug A7: the execute passes the urgency to controller vfunc 0x1d8 =
+		// 0x528330, the Aggression setter, and ignores the Kill Player field, so the units never
+		// went for that player. Fixed: every unit of the Kill Player player becomes a Kill Unit
+		// style target (+ 10 score, 0x5206f0) of the AI player's units while the urgency is > 0.
+		vector<EntityRef> targets;
+		if(!other.empty())
+			for(Actor *a : collectActorsForSpec(world, sp, other, false))
+				targets.push_back(a->ref());
+		for(auto *brain : brains)
+			brain->setKillPlayerTargets(op.v > 0 ? targets : vector<EntityRef>());
 	} else if(lo == "player priority - move state") {
 		// Controller +0x1bd: demeanour decay scale (0x51f360), Attack floor timer (0x52d6b0) and
 		// the turn-based pass rule (0x513024)
@@ -1555,7 +1565,11 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			// "Object State" (0x683211) defaults to 1: the ESH omits it when on
 			bool state_op = op_lo == "object script state" || op_lo == "set object script state" ||
 							op_lo == "check object script state";
-			op.v = op_node.tryAttrib<int>("v", state_op ? 1 : 0);
+			// "Player Priority - Kill Unit / Kill Player": "With Urgency (0-10)" defaults to 5
+			// (0x67ebb1 / 0x67e7ad); the ESH omits it then (MissionZ14 NukaGuy's Kill Player)
+			bool urgency_op = op_lo == "player priority - kill unit" ||
+							  op_lo == "player priority - kill player";
+			op.v = op_node.tryAttrib<int>("v", state_op ? 1 : urgency_op ? 5 : 0);
 			op.v2 = op_node.tryAttrib<int>("v2", 0);
 			op.cmp_op = string(op_node.tryAttrib("op", ""));
 			op.negate = (op_node.tryAttrib<int>("negate", 0) != 0);

@@ -148,6 +148,8 @@ void ActorBrain::decayWeights() {
 }
 
 void ActorBrain::receiveEvent(AIEvent event, EntityRef source, bool own) {
+	if(m_cornered) // 0x51e1dd: a cornered unit (0x5192e0) ignores events
+		return;
 	decayWeights();
 	m_weights.onEvent(event);
 	const Actor *src = m_world->refEntity<Actor>(source);
@@ -217,6 +219,7 @@ float ActorBrain::startDemeanour(AIDemeanour d, Actor &actor, Actor *target, boo
 		m_reposition = false;
 		m_dodged = false;
 		m_hold_fire_until = -1.0;
+		m_cornered = m_covered = false; // 0x519c51
 		if(has_target)
 			return 1.0f;
 		return actor.hitPoints() < actor.proto().actor->hit_points ? 0.5f : 0.0f;
@@ -274,6 +277,22 @@ void ActorBrain::finishDemeanour() {
 }
 
 bool ActorBrain::sendMove(const Actor &actor, const float3 &dest, bool run, bool budgeted) {
+	// 0x525b00: count the remembered moves equal to this one (+0x22d), then remember it (the
+	// last 4 while the running demeanour's weight is > 0.5, else the last one). FreeFT keeps
+	// sending the move (retail skips a repeated one; that is parity work, not a retail bug).
+	{
+		bool high = m_demeanour != AIDemeanour::count && m_weights.weight(m_demeanour) > 0.5f;
+		int keep = high ? 4 : 1;
+		while((int)m_move_history.size() > keep)
+			m_move_history.erase(m_move_history.begin());
+		m_move_repeats = 0;
+		for(auto &rec : m_move_history)
+			if(rec.from == actor.pos() && rec.to == dest && rec.run == run)
+				m_move_repeats++;
+		m_move_history.push_back({actor.pos(), dest, run});
+		if((int)m_move_history.size() > keep)
+			m_move_history.erase(m_move_history.begin());
+	}
 	const NaviMap *navi_map = m_world->naviMap(m_entity_ref);
 	// (a unit hanging on a ladder is off the navi map: its path climbs off first, fin24)
 	if(navi_map && !m_world->isHangingOnLadder(m_entity_ref) &&
@@ -308,8 +327,9 @@ bool ActorBrain::dodge(Actor &actor) {
 
 // MoveFlee start (0x51b1e0)
 bool ActorBrain::startFlee(Actor &actor, bool budgeted) {
-	// "Flee" move state units always may flee; others once damage >= Aggression / 10
-	if(m_move_type != "Flee" &&
+	// "Flee" move state units and cornered ones (+0x239, 0x51b2c9) always may flee; others once
+	// damage >= Aggression / 10
+	if(!m_cornered && m_move_type != "Flee" &&
 	   !aiFleeAllowedByAggression(m_aggression, float(actor.hitPoints()),
 								  max(1.0f, float(actor.proto().actor->hit_points))))
 		return false;
@@ -373,6 +393,14 @@ void ActorBrain::setMoveState(const string &type, const string &tag, const strin
 	m_wander_wait_until = -1.0;
 	if(m_demeanour == AIDemeanour::move_wander)
 		m_demeanour = AIDemeanour::count; // MoveWander starts again with the new state
+	// The Flee setup (0x530020) raises overrideFlee on the player's units (Communicate forced
+	// to 10: every unit, as this is called for each of them). Retail bug A5: the event is
+	// created as "ovverideFlee" (0x5301b8), so the lookup failed and nothing happened; fixed:
+	// the aitable overrideFlee row (MoveFlee 20) bumps MoveFlee
+	if(type == "Flee") {
+		decayWeights();
+		m_weights.onEvent(AIEvent::override_flee);
+	}
 }
 
 void ActorBrain::resetWander(const Actor &actor) {
@@ -388,6 +416,27 @@ void ActorBrain::buildRoute() {
 	m_route_built = true;
 	m_route_tag = m_move_tag;
 	m_route.clear();
+	if(m_move_type == "PerimeterZone") {
+		// PerimeterZone setup 0x52f720: 8 records around the Working Zone box (corners and edge
+		// middles at its top, +0x1c3 .. +0x1d7), each linked to the next (0x5307a0); FreeFT uses
+		// the box floor. "Anywhere" is the whole map.
+		FBox zone;
+		if(!workingZoneBox(zone)) {
+			int2 dims = m_world->tileMap().dimensions();
+			zone = FBox(float3(0, 0, 0), float3(float(dims.x), 0.0f, float(dims.y)));
+		}
+		float x0 = zone.min().x, x1 = zone.max().x, z0 = zone.min().z, z1 = zone.max().z;
+		float xm = (x0 + x1) * 0.5f, zm = (z0 + z1) * 0.5f, y = zone.min().y;
+		float3 pts[8] = {{x0, y, z1}, {xm, y, z1}, {x1, y, z1}, {x1, y, zm},
+						 {x1, y, z0}, {xm, y, z0}, {x0, y, z0}, {x0, y, zm}};
+		for(int n = 0; n < 8; n++) {
+			RouteNode node;
+			node.pos = pts[n];
+			node.next = {(n + 1) % 8};
+			m_route.push_back(std::move(node));
+		}
+		return;
+	}
 	auto *sp = SinglePlayerMode::activeInstance();
 	if(!sp || m_move_tag.empty())
 		return;
@@ -486,7 +535,8 @@ float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 		radius = workingZoneBox(zone) ?
 					 aiWaypointArrivalRadius((zone.width() + zone.depth()) / world_units_per_retail_tile) :
 					 6.0f;
-	} else if(m_move_type == "Waypoints" || m_move_type == "RandomWaypoints") {
+	} else if(m_move_type == "Waypoints" || m_move_type == "RandomWaypoints" ||
+			  m_move_type == "PerimeterZone") {
 		buildRoute();
 		if(m_route.empty()) {
 			resetWander(actor);
@@ -503,8 +553,11 @@ float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 			radius = aiWaypointArrivalRadius(leg);
 		}
 	} else {
-		// PerimeterZone / Flee / Deactivate: 0x52bc40 leaves the destination unset (an
-		// uninitialised stack vector); PerimeterZone has no player in retail data. Stay.
+		// Flee / Deactivate: their setups build no records (Flee raises overrideFlee and its
+		// units flee in MoveFlee; Deactivate switches them off), so they stay.
+		// Retail bug A6: 0x52bc40 walks the records only for Waypoints / RandomWaypoints (and
+		// Follow); every other type reads an uninitialised stack vector, so PerimeterZone units
+		// never walked the 8 records 0x52f720 builds. Fixed: PerimeterZone walks them (above).
 		return 0.0f;
 	}
 
@@ -660,6 +713,7 @@ float ActorBrain::startWander(Actor &actor, bool budgeted) {
 	   actor.currentOrder() == OrderTypeId::idle)
 		m_world->sendOrder(new ChangeStanceOrder(Stance::crouch), m_entity_ref);
 	m_target = EntityRef(); // the wandering unit forgets its target
+	m_cornered = false;		// 0x51c1c0
 	if(actor.currentOrder() != OrderTypeId::idle)
 		return 1.0f;
 	if(m_wander_wait_until >= 0.0 && now() < m_wander_wait_until) {
@@ -1008,11 +1062,18 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 					rangeTiles(inv.handWeapon(other)), frand()))
 		return send(EquipItemOrder::selectHand(other));
 	// C. 0x5224c0: the backpack weapons, then the weapons lying around the unit (a cube of
-	// +-r tiles, aiGroundWeaponRadiusTiles); the best hit chance wins, later ones win ties. A
-	// ground weapon that wins is picked up at once (actor vfunc 0x48c); a backpack one is
-	// equipped only if it reaches farther than the active weapon.
+	// +-r tiles, aiGroundWeaponRadiusTiles); the best hit chance wins. A ground weapon that wins
+	// is picked up at once (actor vfunc 0x48c); a backpack one is equipped when it beats the
+	// active weapon's hit chance.
+	// Retail bug A12: 0x521f90 ranks by the byte hit chance (later items win the many ties);
+	// fixed: the full hit chance (later ones still win exact ties).
+	// Retail bug A11: the winner was equipped only if it reached farther than the active weapon,
+	// so a better short-range weapon was never drawn; fixed: it is equipped when its hit chance
+	// beats the active weapon's (an empty active hand, the natural attack, counts 0, which keeps
+	// retail's "draw a weapon" for it).
 	Weapon weapon = inv.weapon();
-	int best = -1, best_chance = 0;
+	int best = -1;
+	float best_chance = 0.0f;
 	EntityRef best_ground;
 	auto consider = [&](const Item &item) {
 		if(item.type() != ItemType::weapon ||
@@ -1021,7 +1082,7 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 		Weapon w(item);
 		if(w.needAmmo() && spareAmmo(w) == 0)
 			return false; // 0x521f90 flag 0x8000000
-		int chance = int(actor.estimateHitChance(w, &target) * 100.0f); // byte compare
+		float chance = actor.estimateHitChance(w, &target) * 100.0f;
 		if(chance < best_chance)
 			return false;
 		best_chance = chance;
@@ -1046,8 +1107,12 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 	}
 	if(best_ground)
 		return send(new InteractOrder(best_ground, InteractionMode::pickup));
-	if(best != -1 && rangeTiles(weapon) < rangeTiles(Weapon(inv[best].item)))
-		return send(new EquipItemOrder(inv[best].item));
+	if(best != -1) {
+		bool natural = inv.handEmpty(active) || inv.handItem(active).type() != ItemType::weapon;
+		float active_chance = natural ? 0.0f : actor.estimateHitChance(weapon, &target) * 100.0f;
+		if(aiEquipsBackpackWeapon(best_chance, active_chance))
+			return send(new EquipItemOrder(inv[best].item));
+	}
 
 	// D. Cyborg General (vfunc 0x13c): cycles the fire mode whenever its ammo total moved
 	int total = inv.ammo().count + spareAmmo(weapon);
@@ -1113,6 +1178,7 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 		if(!own_faction && ((src_actor && !src_actor->isDead()) || entity->canSee(source))) {
 			m_target = source;
 			m_last_time_visible = m_world->currentTime();
+			m_took_damage_time = m_world->currentTime();
 			raiseEvent(AIEvent::took_damage, source);
 		}
 	}
@@ -1142,9 +1208,11 @@ void ActorBrain::findActors(int faction_id, const float3 &range, vector<EntityRe
 // 0x5206f0: alignment of the unit's team towards the candidate's (0x5e6790 -> 0x505880: the
 // one-way matrix value, row = the unit's team; the same retail player is 10), the controller's
 // threat-list value of the candidate, distance and the Kill Unit tag (+0x1b9). A candidate the
-// unit's team does not dislike scores 0, even if the candidate's team is hostile to it (retail).
+// unit's team does not dislike scores 0, even if the candidate's team is hostile to it (retail),
+// unless it is a Kill Unit / Kill Player target (A7 / A8 fixed).
 float ActorBrain::targetScore(const Actor &actor, const Actor &cand) const {
-	if(!isEnemy(cand.factionId()))
+	bool kill_tag = isKillTarget(cand.ref());
+	if(!kill_tag && !isEnemy(cand.factionId()))
 		return 0.0f;
 	int align = -10; // FreeFT-only enemy factions (no retail team)
 	const auto &rel = m_world->factions();
@@ -1159,7 +1227,6 @@ float ActorBrain::targetScore(const Actor &actor, const Actor &cand) const {
 		   isOneOf(rec.type, AIEvent::took_damage, AIEvent::see_target, AIEvent::hear_combat))
 			events++;
 	float dist = distance(actor.boundingBox(), cand.boundingBox()) / world_units_per_retail_tile;
-	bool kill_tag = isOneOf(cand.ref(), m_priority_targets);
 	auto *sp = SinglePlayerMode::activeInstance();
 	bool visible = const_cast<Actor &>(actor).canSee(cand.ref()) &&
 				   !(sp && sp->sneakHidden(&actor, cand.ref()));
@@ -1172,14 +1239,23 @@ void ActorBrain::evaluateTarget(const Actor &actor) {
 	for(int n = (int)m_known_enemies.size() - 1; n >= 0; n--)
 		if(const Actor *a = m_world->refEntity<Actor>(m_known_enemies[n]); !a || a->isDying())
 			m_known_enemies.erase(m_known_enemies.begin() + n);
-	// +0x21b (set from the start and by a dodge, cleared when Attack starts): with 50 % and the
-	// Attack floor down the unit skips its current target and the controller's nearest threat;
-	// the known enemies still set the threat value, but the target is dropped (retail quirk)
+	// +0x21b (set by a dodge, cleared when Attack starts; A9 fixed: no longer set from the
+	// start): with 50 % and the Attack floor down the unit skips its current target and the
+	// controller's nearest threat; the known enemies still set the threat value, but the target
+	// is dropped
 	bool full = !m_dodged || !aiTargetUpdateDropsTarget(true, frand(), attackFloor());
 	vector<EntityRef> cands;
 	if(full)
 		cands = {m_target, nearestThreat(actor)};
 	cands.insert(cands.end(), m_known_enemies.begin(), m_known_enemies.end());
+	// A7 / A8 fixed: Kill Unit / Kill Player targets the unit sees are candidates even when they
+	// are not hostile (FreeFT's perception lists only enemies)
+	for(EntityRef ref : m_priority_targets)
+		if(const_cast<Actor &>(actor).canSee(ref))
+			cands.push_back(ref);
+	for(EntityRef ref : m_kill_player_targets)
+		if(const_cast<Actor &>(actor).canSee(ref))
+			cands.push_back(ref);
 	EntityRef best;
 	float best_score = 0.0f;
 	for(EntityRef ref : cands) {
@@ -1275,14 +1351,12 @@ void ActorBrain::think() {
 		bool busy = entity->currentOrder() != OrderTypeId::idle || entity->hasPendingOrders();
 		float ap = sp->enemyTurnAP(m_entity_ref);
 		if(!sp->enemyTurnThink(m_entity_ref, busy)) {
-			// 0x513490 arms reaction fire on every turn end (aiReactionFireArms: never with
-			// FreeFT's budgets, as in retail)
+			// 0x513490 arms reaction fire on every turn end when the unit kept AP (A1 fixed)
 			m_reaction_ap = ap;
-			m_reaction_max_ap = sp->enemyTurnMaxAP(m_entity_ref);
 			m_reaction_armed =
 				aiReactionFireArms(aiReactionFireReady(m_demeanour == AIDemeanour::count ? 0.0f :
 																	   m_weights.weight(m_demeanour)),
-								   m_reaction_ap, m_reaction_max_ap);
+								   m_reaction_ap);
 			return;
 		}
 		m_delay = busy ? ai_tb_busy_think_seconds : 0.0f;
@@ -1437,16 +1511,14 @@ void ActorBrain::think() {
 			// Turn-based (0x513024 -> 0x513490): top weight <= 0.5 and Move State priority < 7:
 			// the unit ends its turn without acting
 			if(enemy_turn_budgeted && aiPassesTurn(m_weights.topWeight(), m_move_priority)) {
-				// 0x513490: the turn end arms reaction fire with AP above the maximum (never
-				// with FreeFT's budgets, as in retail after the 0x570260 turn start). BaseAI
-				// +0x201 (vfunc 0x2c0 = 0x514b00: > 0.5) is the running demeanour's weight,
-				// stored when 0x51e520 picks it (aiReactionFireReady)
+				// 0x513490: the turn end arms reaction fire when the unit kept AP (A1 fixed).
+				// BaseAI +0x201 (vfunc 0x2c0 = 0x514b00: > 0.5) is the running demeanour's
+				// weight, stored when 0x51e520 picks it (aiReactionFireReady)
 				m_reaction_ap = sp->enemyTurnAP(m_entity_ref);
-				m_reaction_max_ap = sp->enemyTurnMaxAP(m_entity_ref);
 				m_reaction_armed =
 					aiReactionFireArms(aiReactionFireReady(m_demeanour == AIDemeanour::count ? 0.0f :
 																	   m_weights.weight(m_demeanour)),
-									   m_reaction_ap, m_reaction_max_ap);
+									   m_reaction_ap);
 				sp->consumeEnemyTurnAP(m_entity_ref, sp->enemyTurnAP(m_entity_ref));
 				return;
 			}
@@ -1510,8 +1582,7 @@ void ActorBrain::reactionFire(Actor &actor) {
 	bool target_ok = target && !target->isDead() && !target->isDying() &&
 					 isEnemy(target->factionId()) && actor.canSee(target->ref(), false);
 	int flags = target ? actor.retailAttackFlags(none, *target) : 0;
-	switch(aiReactionFireStep(m_reaction_ap, m_reaction_max_ap, is_weapon, has_ammo, can_use,
-							  target_ok, flags)) {
+	switch(aiReactionFireStep(m_reaction_ap, is_weapon, has_ammo, can_use, target_ok, flags)) {
 	case AiReactionFire::disarm:
 		m_reaction_armed = false;
 		break;
@@ -1520,11 +1591,110 @@ void ActorBrain::reactionFire(Actor &actor) {
 	case AiReactionFire::fire: {
 		auto *sp = SinglePlayerMode::activeInstance();
 		float cost = float(sp ? sp->weaponAPCost(&actor, AttackMode::single, 0) : 4);
+		// the attack itself (0x54a980) is paid from the AP kept from the unit's turn
+		if(m_reaction_ap < cost)
+			break;
 		m_world->sendOrder(new AttackOrder(Maybe<AttackMode>(), m_target), m_entity_ref);
 		m_reaction_ap = max(0.0f, m_reaction_ap - cost);
 		break;
 	}
 	}
+}
+
+// 0x51e7b0("MoveFlee"): bump(1.0) of MoveFlee. Retail bug A4: the seven callers (attack move
+// 0x51520d, 0x5192e0 four times, Attack execute 0x519db0 / 0x519e3b) pass "Flee", which names
+// no demeanour, so nothing happened and Attack just ended; fixed: they bump MoveFlee.
+void ActorBrain::bumpFlee() {
+	decayWeights();
+	m_weights.bump(AIDemeanour::move_flee, 1.0f);
+	m_weights.sort();
+}
+
+// BaseAI 0x5192e0: the attack failed with these check flags. Returns false when Attack should
+// end (after a MoveFlee bump). T = ms since the unit's last tookDamage (controller 0x52df60,
+// -1: none).
+bool ActorBrain::corneredCheck(Actor &actor, int flags, bool budgeted) {
+	if(flags == 0) {
+		m_cornered = m_covered = false;
+		return true;
+	}
+	double since = m_took_damage_time >= 0.0 ? now() - m_took_damage_time : -1.0;
+	if(!m_cornered) {
+		float max_hp = max(1.0f, float(actor.proto().actor->hit_points));
+		float damage = 1.0f - float(actor.hitPoints()) / max_hp; // vfunc 0x300
+		if(!aiCorneredStarts(m_move_repeats, m_reposition, damage, since, flags))
+			return true;
+		m_cornered = true;
+		// 0x526550: a standing unit that can crouch (not a RobotScurry) crouches first
+		if(actor.canChangeStance() && actor.stance() == Stance::stand &&
+		   actor.currentOrder() == OrderTypeId::idle) {
+			m_world->sendOrder(new ChangeStanceOrder(Stance::crouch), m_entity_ref);
+			return true;
+		}
+	}
+	m_cornered = true;
+	evaluateTarget(actor); // 0x5203c0
+	Actor *target = m_world->refEntity<Actor>(m_target);
+	if(target && target->isDying())
+		target = nullptr;
+	switch(aiCorneredStep(target != nullptr, since)) {
+	case AICornered::flee:
+		bumpFlee(); // 0x51949a
+		return false;
+	case AICornered::calm:
+		m_cornered = false; // 0x5194e0
+		return true;
+	case AICornered::go_on:
+		break;
+	}
+	bool hostile = target && isEnemy(target->factionId()); // 0x5e31e0
+	// 0x519549: line of fire (0x5173c0) to a hostile target: go prone (vfunc 0x390) unless prone
+	if(hostile && actor.canSee(target->ref(), false) && actor.stance() != Stance::prone &&
+	   actor.canChangeStance() && actor.currentOrder() == OrderTypeId::idle) {
+		m_world->sendOrder(new ChangeStanceOrder(Stance::prone), m_entity_ref);
+		return true;
+	}
+	// 0x51970b: not hostile and hurt more than 0.5 s ago: wait
+	if(!hostile && since > 0.5)
+		return true;
+	if(m_covered) {
+		bumpFlee(); // 0x519780
+		return false;
+	}
+	// 0x519898: tall cover (mode 7) in a box of +-15 tiles around the unit, then walk there
+	// (0x525b00 with 0.5 / 1.5)
+	bool moved = false;
+	if(target) {
+		float s = 1.0f / world_units_per_retail_tile;
+		float3 pos = actor.pos();
+		float r = 15.0f * world_units_per_retail_tile;
+		FBox box(float3(pos.x - r, pos.y, pos.z - r),
+				 float3(pos.x + r, pos.y + 2.0f * world_units_per_retail_tile, pos.z + r));
+		vector<ObjectRef> refs;
+		m_world->findAll(refs, box, Flags::wall_tile | Flags::object_tile | Flags::colliding);
+		vector<AICoverBox> boxes;
+		for(auto &ref : refs) {
+			FBox b = m_world->refBBox(ref);
+			boxes.push_back({{b.min().x * s, b.min().y * s, b.min().z * s},
+							 {b.max().x * s, b.max().y * s, b.max().z * s}});
+			if(boxes.size() >= 256)
+				break;
+		}
+		float3 upos = pos * s, tpos = target->pos() * s;
+		float unit[3] = {upos.x, upos.y, upos.z}, tgt[3] = {tpos.x, tpos.y, tpos.z}, out[3];
+		float size = actor.boundingBox().width() * s;
+		if(aiPickCoverSpot(unit, size, tgt, AIAttackMove::cornered_cover, boxes.data(),
+						   (int)boxes.size(), out)) {
+			float3 spot = float3(out[0], out[1], out[2]) * world_units_per_retail_tile;
+			moved = sendMove(actor, spot, true, budgeted) && m_move_repeats == 0;
+		}
+	}
+	if(!moved) {
+		bumpFlee(); // 0x5198f4 / 0x519960
+		return false;
+	}
+	m_covered = true;
+	return true;
 }
 
 // Attack execute (0x519d50)
@@ -1535,7 +1705,17 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 	if(m_move_type == "Flee" &&
 	   aiFleeAllowedByAggression(m_aggression, float(actor.hitPoints()),
 								 max(1.0f, float(actor.proto().actor->hit_points)))) {
+		bumpFlee(); // 0x519db0 (A4 fixed)
 		finishDemeanour();
+		return;
+	}
+	// 0x519de7: a cornered unit (+0x239) only runs 0x5192e0 (flags 1); 0 -> MoveFlee bump
+	// (0x519e3b) and Attack ends
+	if(m_cornered) {
+		if(!corneredCheck(actor, 1, budgeted)) {
+			bumpFlee();
+			finishDemeanour();
+		}
 		return;
 	}
 	if(!target) {
@@ -1588,6 +1768,16 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 			m_reposition = false;
 			return;
 		}
+		// 0x51b0d5: the attack (vfunc 0x4a0) reports the attack check's flags. A unit that
+		// dodged (+0x21b) and whose attack failed runs 0x5192e0 with them (Attack ends when it
+		// returns 0); a clean attack clears the cornered state (0x5192e0 with 0)
+		if(check_flags != 0 && m_dodged) {
+			if(!corneredCheck(actor, check_flags, budgeted))
+				finishDemeanour();
+			return;
+		}
+		if(check_flags == 0)
+			corneredCheck(actor, 0, budgeted);
 		if(can_see && chance > 0.3f) {
 			// Retail per-mode AP costs (catalogue row 15)
 			float atk_cost = float(sp ? sp->weaponAPCost(&actor, mode ? *mode : AttackMode::single, 0) : 4);
@@ -1631,6 +1821,11 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 bool ActorBrain::attackMove(Actor &actor, const Actor &target, AIAttackMove mode, float range,
 							bool budgeted) {
 	using M = AIAttackMove;
+	// 0x5151d7: a target that is not alive (vfunc 0x480): MoveFlee bump (A4 fixed), no move
+	if(target.isDead()) {
+		bumpFlee();
+		return false;
+	}
 	float dist_units = distance(actor.boundingBox(), target.boundingBox());
 	float dist = dist_units / world_units_per_retail_tile;
 	float range_tiles = range / world_units_per_retail_tile;

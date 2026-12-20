@@ -3143,17 +3143,17 @@ static void testAi10DemeanourBodies() {
 	// the side away from the target (min x), z centred (|dx| > 2 |dz|), pushed back by size / 4
 	CHECK(near(out[0], 9.0f - 0.25f) && near(out[2], 0.0f));
 	CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::approach, boxes + 1, 2, out));
-	// retreat modes need cover not nearer to the unit than the target is
+	// back-off modes need cover farther from the target than the unit (A3 fixed)
 	CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::back_off, boxes, 1, out));
-	AICoverBox behind = {{-36, 0, -1}, {-34, 2, 1}}; // not nearer to the unit than the target
+	AICoverBox behind = {{-36, 0, -1}, {-34, 2, 1}}; // farther from the target than the unit
 	CHECK(aiPickCoverSpot(unit, 1.0f, target, M::back_off, &behind, 1, out) && near(out[0], -36.25f));
 	// Wander wait (0x52b5b0): Stationary 10..30 s (x 0.1 with Rand Move), else 20 - 2 Mobility
 	CHECK(near(aiWanderWaitSeconds(true, 10, false, 0.0f), 10.0f));
 	CHECK(near(aiWanderWaitSeconds(true, 10, false, 1.0f), 30.0f));
 	CHECK(near(aiWanderWaitSeconds(true, 10, true, 0.5f), 2.0f));
 	CHECK(near(aiWanderWaitSeconds(false, 3, false, 0.5f), 14.0f));
-	// Attack floor (0x52d6b0): no record keeps it; else (A - P + 10) * 1.5 s
-	CHECK(aiAttackFloorActive(false, 0.0, 10, 0));
+	// Attack floor (0x52d6b0): (A - P + 10) * 1.5 s; no record: no floor (A10 fixed)
+	CHECK(!aiAttackFloorActive(false, 0.0, 10, 0));
 	CHECK(aiAttackFloorActive(true, 30.0, 10, 0));
 	CHECK(!aiAttackFloorActive(true, 30.5, 10, 0));
 	CHECK(!aiAttackFloorActive(true, 16.0, 0, 0));
@@ -4581,16 +4581,16 @@ static void testAi15AttackCheckHandSwap() {
 	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 30, attack_bad_range, false, 60, false, 0.5f) ==
 		  aiAttackMove(AITactic::hold, 20, 30, false, false, 60, false, 0.5f));
 
-	// BaseAI reaction fire: armed only with AP above the maximum (0x513490), disarmed below
-	// full AP (0x518ec0), fires only with no flag at all
-	CHECK(!aiReactionFireArms(true, 10.0f, 10.0f) && aiReactionFireArms(true, 11.0f, 10.0f));
-	CHECK(!aiReactionFireArms(false, 11.0f, 10.0f));
+	// BaseAI reaction fire: armed with AP kept at the turn end (0x513490), disarmed below 1 AP
+	// (0x518ec0), fires only with no flag at all
+	CHECK(aiReactionFireArms(true, 10.0f) && aiReactionFireArms(true, 1.5f)); // A1 fixed
+	CHECK(!aiReactionFireArms(true, 1.0f) && !aiReactionFireArms(false, 11.0f));
 	using R = AiReactionFire;
-	CHECK(aiReactionFireStep(9.0f, 10.0f, true, true, true, true, 0) == R::disarm);
-	CHECK(aiReactionFireStep(10.0f, 10.0f, true, true, true, true, 0) == R::fire);
-	CHECK(aiReactionFireStep(10.0f, 10.0f, true, true, true, true, attack_bad_ap) == R::hold);
-	CHECK(aiReactionFireStep(10.0f, 10.0f, true, true, false, true, 0) == R::hold);
-	CHECK(aiReactionFireStep(10.0f, 10.0f, false, true, true, true, 0) == R::hold);
+	CHECK(aiReactionFireStep(0.5f, true, true, true, true, 0) == R::disarm);
+	CHECK(aiReactionFireStep(9.0f, true, true, true, true, 0) == R::fire);
+	CHECK(aiReactionFireStep(10.0f, true, true, true, true, attack_bad_ap) == R::hold);
+	CHECK(aiReactionFireStep(10.0f, true, true, false, true, 0) == R::hold);
+	CHECK(aiReactionFireStep(10.0f, false, true, true, true, 0) == R::hold);
 
 	// barnaky_gun keeps its 6 retail modes; the extra "single" entries are never selected
 	auto modes = parseWeaponModes(
@@ -4758,7 +4758,7 @@ static void testAi16SentryKickFlags() {
 	CHECK(retail_sentry_default_threshold == sentryThresholdPercent(2));
 	// BaseAI +0x201: the picked demeanour's weight, > 0.5 for reaction fire (0x514b00)
 	CHECK(!aiReactionFireReady(0.5f) && aiReactionFireReady(0.51f));
-	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f, 10.0f));
+	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f));
 	g_passed++; printf("  PASS\n"); }
 
 // sp16: retail6 measurements. Ram (FINDINGS R6.5, n 95) = the raw Pilot roll, no armour (the
@@ -6968,6 +6968,80 @@ static void testMp30IndividualTurnGroups() {
 	printf("  PASS\n");
 }
 
+static void testBugfixAiRetailBugsA1toA12() {
+	printf("Testing bugfix AI A1-A12 (reaction fire, cover picker, flee bumps, targets, weapons)...\n");
+	using namespace game;
+	using M = AIAttackMove;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// A1: reaction fire arms with AP left at the turn end (retail: AP / max AP > 1, never)
+	CHECK(aiReactionFireArms(true, 4.0f) && !aiReactionFireArms(true, 0.5f));
+	CHECK(aiReactionFireStep(4.0f, true, true, true, true, 0) == AiReactionFire::fire);
+	CHECK(aiReactionFireStep(0.9f, true, true, true, true, 0) == AiReactionFire::disarm);
+	// A3: x-centring when the target lies along z (retail never centred x)
+	{
+		float unit[3] = {0, 0, 0}, target[3] = {0, 0, 30}, out[3];
+		AICoverBox box = {{-2, 0, 9}, {2, 2, 11}};
+		CHECK(aiPickCoverSpot(unit, 1.0f, target, M::approach, &box, 1, out));
+		CHECK(near(out[0], 0.0f) && near(out[2], 9.0f - 0.25f));
+	}
+	// A3: back-off cover near the unit but away from the target qualifies (retail: it had to be
+	// at least as far from the unit as the target)
+	{
+		float unit[3] = {0, 0, 0}, target[3] = {30, 0, 0}, out[3];
+		AICoverBox box = {{-6, 0, -1}, {-4, 2, 1}};
+		CHECK(aiPickCoverSpot(unit, 1.0f, target, M::back_off, &box, 1, out));
+		CHECK(near(out[0], -6.0f - 0.25f));
+		// mode 7 (cornered) needs cover 20 above the feet
+		CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::cornered_cover, &box, 1, out));
+		AICoverBox tall = {{-6, 0, -1}, {-4, 25, 1}};
+		CHECK(aiPickCoverSpot(unit, 1.0f, target, M::cornered_cover, &tall, 1, out));
+	}
+	// A4: the "Flee" bumps reach MoveFlee: bump(1.0) = cur + (1 - cur) * pref (Default 0.5)
+	{
+		AIDemeanourWeights w;
+		w.init(AINature::def);
+		w.bump(AIDemeanour::move_flee, 1.0f);
+		w.sort();
+		CHECK(near(w.weight(AIDemeanour::move_flee), 0.6f));
+		CHECK(w.top() == AIDemeanour::move_flee);
+		// 0x5192e0 gates: 3 repeated moves, no reposition, hurt within 30 s, range / too close
+		CHECK(aiCorneredStarts(3, false, 0.2f, 5.0, attack_bad_range));
+		CHECK(aiCorneredStarts(4, false, 0.2f, 0.0, attack_too_close));
+		CHECK(!aiCorneredStarts(2, false, 0.2f, 5.0, attack_bad_range));
+		CHECK(!aiCorneredStarts(3, true, 0.2f, 5.0, attack_bad_range));
+		CHECK(!aiCorneredStarts(3, false, 0.0f, 5.0, attack_bad_range));
+		CHECK(!aiCorneredStarts(3, false, 0.2f, -1.0, attack_bad_range));
+		CHECK(!aiCorneredStarts(3, false, 0.2f, 31.0, attack_bad_range));
+		CHECK(!aiCorneredStarts(3, false, 0.2f, 5.0, attack_bad_ap));
+		CHECK(aiCorneredStep(false, 1.0) == AICornered::flee);
+		CHECK(aiCorneredStep(false, -1.0) == AICornered::flee);
+		CHECK(aiCorneredStep(false, 5.0) == AICornered::go_on);
+		CHECK(aiCorneredStep(true, 31.0) == AICornered::calm);
+		CHECK(aiCorneredStep(true, -1.0) == AICornered::go_on);
+	}
+	// A5: overrideFlee (MoveFlee 20) puts MoveFlee on top
+	{
+		AIDemeanourWeights w;
+		w.init(AINature::def);
+		w.onEvent(AIEvent::override_flee);
+		CHECK(w.top() == AIDemeanour::move_flee && near(w.weight(AIDemeanour::move_flee), 1.0f));
+	}
+	// A7 / A8: a Kill Unit / Kill Player target scores whatever its alignment
+	CHECK(aiTargetScore(5.0f, 0, 0.0f, false, true) == 0.0f);
+	CHECK(aiTargetScore(5.0f, 0, 0.0f, true, true) > 10.0f);
+	CHECK(aiTargetScore(5.0f, 10, 0.0f, true, true) > 9.0f);
+	// A9 / A10: no controller event, no Attack floor (so no target drop either)
+	CHECK(!aiAttackFloorActive(false, 0.0, 10, 0));
+	CHECK(!aiTargetUpdateDropsTarget(false, 0.9f, false));
+	// A11: the best backpack weapon is equipped when its hit chance beats the active one
+	CHECK(aiEquipsBackpackWeapon(80.0f, 60.0f) && !aiEquipsBackpackWeapon(50.0f, 80.0f));
+	CHECK(aiEquipsBackpackWeapon(30.0f, 0.0f)); // empty active hand (natural attack)
+	// A12: the full hit chance ranks (no byte rounding)
+	CHECK(aiEquipsBackpackWeapon(60.4f, 60.2f));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7088,6 +7162,7 @@ int main() {
 	testFin28CommandedTargetOverwatch();
 	testMp29SentryOverwatchMp();
 	testMp30IndividualTurnGroups();
+	testBugfixAiRetailBugsA1toA12();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
