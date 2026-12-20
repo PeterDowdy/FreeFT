@@ -33,6 +33,8 @@ namespace {
 		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry3_Up", "btn/Sentry3_Dn"}, // aggressive
 		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry2_Up", "btn/Sentry2_Dn"}, // defensive
 		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry1_Up", "btn/Sentry1_Dn"}, // passive/off
+		// mp29: gui/btn/overwatch_up / _dn (game bar +0x1a7, 0x47c3b0)
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Overwatch_Up", "btn/Overwatch_Dn"},
 	}};
 }
 

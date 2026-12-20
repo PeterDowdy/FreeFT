@@ -206,23 +206,18 @@ int DeathMatchServer::killXPPool(int client_id) const {
 
 bool DeathMatchServer::chargeMpAP(int client_id, Actor &actor, float cost, bool long_action) {
 	float *left = nullptr;
-	if(m_turn_based) {
-		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
-			return false;
-		auto it = m_client_turn_ap.find(client_id);
-		left = it != m_client_turn_ap.end() ? &it->second :
-											  &(m_client_turn_ap[client_id] = max_turn_ap);
-	} else {
-		auto it = m_ctb_ap.find(actor.ref());
-		if(it == m_ctb_ap.end()) {
-			const SoldierRPG *sheet = actor.combatSheet();
-			float max_ap = sheet ? float(max(1, retailDerivedStats(*sheet).max_ap)) : 10.0f;
-			it = m_ctb_ap.emplace(actor.ref(), max_ap).first;
-		}
-		left = &it->second;
-	}
+	if(m_turn_based && ((m_active_turn_client >= 0 && client_id != m_active_turn_client) ||
+						!unitOwnTurn(actor.ref())))
+		return false;
+	// mp29: the soldier's own AP in TB too (retail TB uses the characters' real AP)
+	left = &unitAPSlot(actor);
 	if(long_action) {
+		// 0x5705f4: a long skill the AP do not cover takes them all and, in TB, ends the
+		// unit's turn (0x5072c0)
+		bool short_ap = *left + 0.001f < cost;
 		*left = retailLongSkillAPAfter(*left, cost);
+		if(m_turn_based && short_ap)
+			endUnitTurn(actor.ref());
 		return true;
 	}
 	if(*left + 0.001f < cost) {

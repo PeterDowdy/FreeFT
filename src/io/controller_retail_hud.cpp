@@ -7,6 +7,8 @@
 #include "io/controller.h"
 
 #include "game/actor.h"
+#include "game/combat_rules.h"
+#include "game/death_match.h"
 #include "game/single_player_mode.h"
 #include "hud/hud.h"
 #include "hud/button.h"
@@ -42,7 +44,32 @@ vector<int> Controller::retailSentryTargets() const {
 	return out;
 }
 
+// mp29: the sentry command 0x49eb60 returns at once in TB / ITB (world+0x427 1 / 2; the game bar
+// 0x4803a0 hides the sentry buttons there and shows the overwatch button), SP and MP alike
+bool Controller::retailSentryCommandsBlocked() const {
+	if(const auto *sp = singlePlayerMode())
+		return sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb;
+	const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
+	return !dm || dm->isTurnBased();
+}
+
+// mp29: the MP client's unit the HUD commands (FreeFT MP selects one soldier, the active one)
+EntityRef Controller::mpSentryUnit() const {
+	if(singlePlayerMode() || !dynamic_cast<const DeathMatchClient *>(m_game_mode))
+		return {};
+	const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+	return actor && !actor->isDead() ? m_actor_ref : EntityRef();
+}
+
 void Controller::retailSetSentry(int mode) {
+	if(retailSentryCommandsBlocked())
+		return;
+	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !singlePlayerMode()) {
+		// commands 0x0e for the selected living units; no MP test (dispatcher 0x5763fd)
+		if(EntityRef unit = mpSentryUnit())
+			dmc->sendSentry(unit, clamp(mode, 0, 2), -1);
+		return;
+	}
 	auto *sp = singlePlayerMode();
 	if(!sp)
 		return;
@@ -51,6 +78,14 @@ void Controller::retailSetSentry(int mode) {
 }
 
 void Controller::retailCycleSentryThreshold() {
+	if(retailSentryCommandsBlocked())
+		return;
+	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !singlePlayerMode()) {
+		// command 0x0f (brain 0x2d0, +0x1b1)
+		if(EntityRef unit = mpSentryUnit())
+			dmc->sendSentry(unit, -1, (dmc->sentryView(unit).threshold + 1) % sentry_threshold_count);
+		return;
+	}
 	auto *sp = singlePlayerMode();
 	if(!sp)
 		return;
@@ -66,6 +101,30 @@ void Controller::retailCycleSentryThreshold() {
 		for(int step = 0; step < 4 && sp->sentryThreshold(targets[n]) != want; step++)
 			sp->cycleSentryThreshold(targets[n]);
 	}
+}
+
+// mp29: the overwatch button / the sentryOn key in TB (0x49ec70): only in TB / ITB, for the
+// active unit on its turn; SP toggleOverwatch, MP command 0x20 to the server
+void Controller::retailOverwatch() {
+	if(auto *sp = singlePlayerMode()) {
+		CombatMode cm = sp->combatMode();
+		if(cm == CombatMode::turn_based || cm == CombatMode::itb)
+			sp->toggleOverwatch();
+		return;
+	}
+	auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	EntityRef unit = mpSentryUnit();
+	if(dmc && unit && dmc->isTurnBased() && dmc->unitOwnTurn(unit))
+		dmc->sendOverwatch(unit);
+}
+
+// The active soldier's sentry accuracy threshold (percent)
+int Controller::activeSentryThreshold() const {
+	if(const auto *sp = singlePlayerMode())
+		return sp->sentryThreshold(sp->activePCIndex());
+	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode))
+		return sentryThresholdPercent(dm->sentryView(mpSentryUnit()).threshold);
+	return sentryThresholdPercent(2);
 }
 
 void Controller::retailRequestEndCombat() {
@@ -99,11 +158,16 @@ namespace {
 
 bool Controller::accuracyGaugeVisible() const {
 	const auto *sp = singlePlayerMode();
-	if(!sp || !m_hud || !m_hud->isVisible() || m_hub_modal != HubModal::none || m_dialogue_open ||
+	if(!m_hud || !m_hud->isVisible() || m_hub_modal != HubModal::none || m_dialogue_open ||
 	   m_warning_box.open || m_video_player.isPlaying())
 		return false;
 	if(m_hud->selectedLayer() != hud::layer_none)
 		return false;
+	// mp29: the threshold is set with the sentry buttons, which the game bar hides in TB / ITB
+	if(retailSentryCommandsBlocked())
+		return false;
+	if(!sp)
+		return bool(mpSentryUnit());
 	return sp->pcAt(sp->activePCIndex()) && !sp->isDebriefPending() &&
 		   !sp->isMissionFailed();
 }
@@ -123,9 +187,8 @@ FRect Controller::accuracyGaugeRect() const {
 void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 	if(!accuracyGaugeVisible())
 		return;
-	const auto *sp = singlePlayerMode();
 	FRect r = accuracyGaugeRect();
-	int level = thresholdLevel(sp->sentryThreshold(sp->activePCIndex()));
+	int level = thresholdLevel(activeSentryThreshold());
 	if(PVImageView tex = res::getGuiTexture("back/accuracy")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(r);
@@ -147,7 +210,7 @@ void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 	float2 mp = float2(m_last_mouse_pos);
 	if(inRect(mp, r)) {
 		auto &font = res::getFont("liberation_16");
-		string tip = stdFormat("%d%% - ", sp->sentryThreshold(sp->activePCIndex())) +
+		string tip = stdFormat("%d%% - ", activeSentryThreshold()) +
 					 locale::helpText("right_accuracy", "Right Click - Set accuracy threshold");
 		float2 ts = float2(font.evalExtents(tip).size());
 		float2 tl(clamp(mp.x - ts.x, 2.0f, float(m_last_viewport_size.x) - ts.x - 6.0f),

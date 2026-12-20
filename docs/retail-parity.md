@@ -53,15 +53,14 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 | Area | Difference | Next step |
 |---|---|---|
-| Multiplayer | Sentry modes: retail gives human MP squads the same SentryAI as in single player (0x4e0130), so Defensive / Aggressive and the threshold act in multiplayer. In this port MP units always use Off (an attack command's commanded target is followed). | A sentry-mode message to the server and per-unit sentry state there. |
-| Multiplayer | Overwatch in MP turn-based games: retail's overwatch command has no multiplayer test (0x576819). This port's MP turn-based mode has no per-unit turns and no overwatch command. | Per-unit turns and AP in MP turn-based games, then the overwatch message. |
+| Multiplayer | Turn-based option: retail's host can pick Individual (one unit at a time, world+0x427 = 1, each unit its own group) or Squad (world+0x427 = 2, a player's squad moves at once, 0x509480). This port has Squad only; its host option shows "Squad". The order of the sides comes from FreeFT's player order, not from retail's group sort (0x510a90, not decoded). | Decode 0x510a90 and 0x509700, then per-unit turns and an active-unit HUD for Individual. |
 
 ### FreeFT's own formats and tools
 
 These are not gameplay differences, but they are not retail either:
 
 * Converted data is in FreeFT's formats (`.sprite`, `.tile`, map `.xml`), made by `convert`.
-* Saves are FreeFT XML files in `data/saves/` (save format version 6), with retail's save header
+* Saves are FreeFT XML files in `data/saves/` (save format version 7), with retail's save header
   data (description, leader, location, date, faces, pictures). Retail `.sav` files cannot be
   loaded.
 * Characters are FreeFT `.chr` XML files in `data/characters/` (SPECIAL, skills, tag skills,

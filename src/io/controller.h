@@ -571,6 +571,12 @@ class Controller {
 	vector<int> retailSentryTargets() const;
 	void retailSetSentry(int mode); // 0 Off, 1 Defensive, 2 Aggressive
 	void retailCycleSentryThreshold();
+	// mp29: sentry commands do nothing in TB / ITB (0x49eb60); overwatch (0x49ec70); the MP
+	// client's commanded unit; the active soldier's threshold (percent)
+	bool retailSentryCommandsBlocked() const;
+	game::EntityRef mpSentryUnit() const;
+	void retailOverwatch();
+	int activeSentryThreshold() const;
 	// END CMBT (Manual p.18) via SinglePlayerMode::requestEndCombat()
 	void retailRequestEndCombat();
 	// accuracy.zar gauge: the active soldier's sentry accuracy threshold (95/66/33/1 %)

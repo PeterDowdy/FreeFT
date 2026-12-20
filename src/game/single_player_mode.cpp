@@ -906,6 +906,11 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "      <bleedout_accum>" << float(s.bleedout_accum) << "</bleedout_accum>\n";
 		if(s.kia)
 			file << "      <kia>1</kia>\n";
+		// mp29: the overwatch armed flag (actor +0xfe8) is in retail's actor stream (0x572a20,
+		// vfunc 0x824, written by the entity registry save 0x5eb1c0), so it survives a save
+		// (save version 7; older saves load disarmed)
+		if(s.overwatch)
+			file << "      <overwatch>1</overwatch>\n";
 		file << "      <ap>" << s.ap << "</ap>\n";
 		file << "      <max_ap>" << s.max_ap << "</max_ap>\n";
 		file << "      <perks>\n";
@@ -1313,6 +1318,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 					cur_soldier.bleedout_accum = double(max(0.0f, ba));
 			} else if(extractXmlTag(line, "kia", val)) {
 				cur_soldier.kia = (val == "1" || val == "true");
+			} else if(extractXmlTag(line, "overwatch", val)) {
+				cur_soldier.overwatch = (val == "1" || val == "true");
 			} else if(extractXmlTag(line, "ap", val)) {
 				parseFloatStrict(val, cur_soldier.ap);
 			} else if(extractXmlTag(line, "max_ap", val)) {
@@ -4464,20 +4471,13 @@ float SinglePlayerMode::movementAPCost(EntityRef member_ref, float world_dist, b
 	int stance = 0;
 	if(const Actor *actor = m_world.refEntity<Actor>(member_ref))
 		stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
-	// fin24: on a ladder 0x55ba20 takes the climbing factor before any stance
-	if(climb)
-		stance = retail_move_climb;
 	const SoldierRPG *rpg = soldierRPGForEntity(member_ref);
-	// Tunnel Rat: "move at walking speed whilst prone" (perk.txt); interpreted as the walking
-	// AP rate while prone.
-	if(stance == 2 && rpg && hasPerkName(*rpg, "Tunnel Rat"))
-		stance = 0;
-	float cost = max(0.0f, world_dist) / world_units_per_retail_tile * retailMoveAPPerTile(stance);
-	// Bonus Move: "move 20% further per action point" per rank (perk.txt)
-	if(rpg)
-		if(int bm = perkRank(*rpg, "Bonus Move"); bm > 0)
-			cost /= 1.0f + 0.2f * float(bm);
-	return cost;
+	// fin24: on a ladder 0x55ba20 takes the climbing factor before any stance. Tunnel Rat:
+	// "move at walking speed whilst prone" (perk.txt), the walking AP rate while prone. Bonus
+	// Move: "move 20% further per action point" per rank (perk.txt)
+	return retailMoveStepCost(max(0.0f, world_dist) / world_units_per_retail_tile, stance, climb,
+							  rpg && hasPerkName(*rpg, "Tunnel Rat"),
+							  rpg ? perkRank(*rpg, "Bonus Move") : 0);
 }
 
 float SinglePlayerMode::movementAPCost(const float3 &from, const float3 &to) const {
@@ -5399,7 +5399,7 @@ bool SinglePlayerMode::toggleOverwatch() {
 	}
 	if(m_enemy_turn)
 		return false;
-	if(rpg->ap + 0.01f < effectiveMaxAP(*rpg)) {
+	if(!retailOverwatchArms(rpg->ap, float(effectiveMaxAP(*rpg)))) {
 		pushToast(m_pc->character().name() + " requires full action points for Overwatch");
 		return false;
 	}

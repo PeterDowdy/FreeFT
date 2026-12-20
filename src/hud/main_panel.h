@@ -40,6 +40,7 @@ class HudMainPanel : public HudLayer {
 	PHudButton m_ap_zone;
 	vector<PHudButton> m_hud_stances;
 	vector<PHudButton> m_hud_ai_stances;
+	PHudButton m_hud_overwatch; // mp29: replaces the sentry buttons in TB / ITB
 	vector<PHudButton> m_hud_buttons;
 	PHudWidget m_tooltip_overlay;
 	bool m_tooltips_suppressed = false;

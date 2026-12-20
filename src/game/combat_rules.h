@@ -911,6 +911,13 @@ struct RetailMoveStep {
 	float ap = 0.0f;  // the AP after the step
 };
 RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve);
+// mp29: the AP of a step of `tiles` (0x55ba20, SP and MP alike): the stance's AP per tile
+// (0 stand, 1 crouch, 2 prone), the climbing factor on a ladder before any stance, Tunnel Rat
+// walks prone at the standing rate, Bonus Move: 20 % further per AP per rank
+float retailMoveStepCost(float tiles, int stance, bool climb, bool tunnel_rat, int bonus_move);
+// mp29: the overwatch command (dispatcher 0x576819) arms only with AP / max AP (vfunc 0x5a4)
+// at 1.0 (log_overwatchRequiresAP otherwise)
+bool retailOverwatchArms(float ap, float max_ap);
 
 // fin25: the TB / ITB move cursor's AP number (WGameWorld 0x4a2840 -> 0x4a2b70 -> actor vfunc
 // 0x458 = 0x55aff0). 0x55aff0 builds a path to the cursor point and prices its whole length

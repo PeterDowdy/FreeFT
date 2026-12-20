@@ -7,6 +7,7 @@
 #include "game/base.h"
 #include "game/character.h"
 #include "game/character_rules.h"
+#include "game/combat_rules.h"
 #include "game/death_match.h"
 #include "game/mp_char_sheet.h"
 #include "game/game_mode.h"
@@ -66,6 +67,9 @@ struct StressOptions {
 	bool chems = false;  // bot00 uses a chem, a book and a trap from a hand, then disarms it
 	bool review_sheet = false; // bot00's first soldier is leveled on the MP review sheet (fin22)
 	bool commanded = false;	   // fin28: bot00's attack command sets the SentryAI commanded target
+	bool sentry_mp = false;	   // mp29: bot00's soldier in sentry Off / Aggressive (CTB)
+	bool overwatch_mp = false; // mp29: turn-based server; bot00 arms overwatch
+	bool turn_based = false;   // mp29: the server's turn-based option (game.turnBasedMulti)
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -164,6 +168,12 @@ void printUsage(const char *prog) {
 		   "  --commanded         bot00 attacks bot01's (held) soldier once: the server keeps\n"
 		   "                      shooting it (SentryAI commanded target, CTB) until a move\n"
 		   "                      (use --churn 0: a reconnect is a new player)\n"
+		   "  --sentry-mp         bot00's soldier next to a held enemy: sentry Off never shoots,\n"
+		   "                      the Aggressive button makes the server shoot it (CTB; --churn 0)\n"
+		   "  --overwatch-mp      Turn-based server: bot00 asks for overwatch with spent AP\n"
+		   "                      (refused) and full AP (armed, the soldier's turn ends); an\n"
+		   "                      enemy next to it is shot for free, which disarms it (--churn 0)\n"
+		   "  --turn-based        The server's turn-based option\n"
 		   "  --help              Show this help\n",
 		   prog);
 }
@@ -235,6 +245,15 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 		} else if(std::strcmp(argv[i], "--commanded") == 0) {
 			opts.commanded = true;
 			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--sentry-mp") == 0) {
+			opts.sentry_mp = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--overwatch-mp") == 0) {
+			opts.overwatch_mp = true;
+			opts.turn_based = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--turn-based") == 0) {
+			opts.turn_based = true;
 		} else if(std::strcmp(argv[i], "--review-sheet") == 0) {
 			opts.review_sheet = true;
 			opts.squads = true;
@@ -396,6 +415,11 @@ struct MatchChecks {
 	EntityRef armour_ref;
 	Item armour_item;
 	float3 armour_at;
+	// mp29: the walk's destination and the soldier's HP when the change was sent: a hit in the
+	// fight (a damage reaction or a knockdown ends the walk) is a retry, not a failure
+	int3 armour_dest;
+	float armour_hp = 0.0f;
+	int armour_disturbed = 0;
 	bool armour_on_walk = false, armour_off_walk = false, armour_replicated = false;
 	int armour_failures = 0;
 	// fin28 (--commanded): bot00's soldier gets one attack command on bot01's soldier (held: no
@@ -404,6 +428,16 @@ struct MatchChecks {
 	int cmd_phase = 0, cmd_wait = 0, cmd_tries = 0, cmd_attacks = 0;
 	EntityRef cmd_shooter, cmd_target;
 	bool cmd_set = false, cmd_refired = false, cmd_cleared = false, cmd_was_attacking = false;
+	// mp29 (--sentry-mp / --overwatch-mp)
+	int sn_phase = 0, sn_wait = 0, sn_tries = 0;
+	EntityRef sn_shooter, sn_target;
+	bool sn_off_fired = false, sn_fired = false, sn_server_mode = false, sn_client_mode = false,
+		 sn_back_off = false;
+	int ow_phase = 0, ow_wait = 0, ow_tries = 0;
+	EntityRef ow_shooter, ow_walker, ow_target;
+	float ow_full_ap = 0.0f, ow_shooter_ap = 0.0f;
+	bool ow_tb_move_paid = false, ow_refused = false, ow_armed = false, ow_client_armed = false,
+		 ow_fired = false, ow_free = false, ow_disarmed = false;
 	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
 	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
 	std::set<EntityRef> kits_verified;
@@ -521,19 +555,25 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 		c.armour_ref = EntityRef();
 	}
 	if(c.armour_phase == 0) {
-		if(++c.armour_tries > 200)
+		if(c.armour_tries > 200)
 			return;
+		// mp29: the first soldier that can wear an armour and walk: not unconscious (HP <= 0,
+		// bleeding out: every order it gets falls back to the dying one, which reset this
+		// driver each tick for the rest of the match). `actor` still holds the soldier just
+		// dropped above: start from none
+		actor = nullptr;
 		for(const auto &pc : cur.pcs)
 			if(Actor *a = sworld.refEntity<Actor>(pc.entityRef());
-			   a && !a->isDead() && !a->isDying() && a->ref() != avoid) {
-				actor = a;
-				break;
+			   a && !a->isDead() && !a->isDying() && a->hitPoints() > 0 && a->ref() != avoid) {
+				c.armour_item = usableArmour(*a);
+				if(!c.armour_item.isDummy()) {
+					actor = a;
+					break;
+				}
 			}
 		if(!actor)
-			return;
-		c.armour_item = usableArmour(*actor);
-		if(c.armour_item.isDummy())
-			return;
+			return; // (counted only when a soldier starts: a wait for one must not use them up)
+		c.armour_tries++;
 		c.armour_ref = actor->ref();
 		if(!actor->inventory().armour().isDummy() || actor->inventory().find(c.armour_item) == -1) {
 			const_cast<ActorInventory &>(actor->inventory()).add(c.armour_item, 1);
@@ -543,13 +583,16 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 		c.armour_wait = 0;
 	}
 	auto startWalk = [&]() {
-		// a walk of 8 - 16 tiles the server can path
+		// a walk of 4 - 16 units the server can path (mp29: diagonals and shorter walks too, so
+		// a soldier in a corner of the map still finds one)
 		Path path;
 		int3 from = int3(actor->pos());
-		for(int d = 16; d >= 8; d -= 4)
-			for(int3 off : {int3(d, 0, 0), int3(-d, 0, 0), int3(0, 0, d), int3(0, 0, -d)})
+		for(int d = 16; d >= 4; d -= 4)
+			for(int3 off : {int3(d, 0, 0), int3(-d, 0, 0), int3(0, 0, d), int3(0, 0, -d),
+							int3(d, 0, d), int3(-d, 0, d), int3(d, 0, -d), int3(-d, 0, -d)})
 				if(sworld.findPath(path, from, from + off, actor->ref()) && !path.empty()) {
 					cworld.sendOrder(new MoveOrder(from + off, false), actor->ref());
+					c.armour_dest = from + off;
 					return true;
 				}
 		return false;
@@ -561,9 +604,16 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 			c.armour_phase = 0; // nowhere to walk: another try later
 			return;
 		}
+		if(c.armour_wait == 0)
+			c.armour_at = actor->pos(); // where the walk starts
 		c.armour_wait++;
-		if(actor->currentOrder() == OrderTypeId::move && c.armour_wait > 4) {
+		// mp29: only once the unit walks: the move waits its reaction delay first (0.07 - 0.5 s,
+		// 0x104b), and an equip in the delay empties the queue (the move is dropped, as in
+		// retail), so a change sent 4 ticks after the order failed whenever the delay was longer
+		if(actor->currentOrder() == OrderTypeId::move && c.armour_wait > 4 &&
+		   distance(actor->pos(), c.armour_at) > 0.5f * world_units_per_retail_tile) {
 			c.armour_at = actor->pos();
+			c.armour_hp = actor->hitPoints();
 			if(c.armour_phase == 1)
 				cworld.sendOrder(new EquipItemOrder(c.armour_item), actor->ref());
 			else
@@ -580,6 +630,16 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 		bool worn = wearsArmour(*actor, c.armour_item);
 		bool bare = wearsNoArmour(*actor);
 		c.armour_wait++;
+		// mp29: the soldier stays in the match's fight (--chems runs with the others' fight
+		// orders); a hit ends the walk with its damage reaction or knockdown, which says nothing
+		// about the armour change: try the step again (how often the network timing lets a
+		// shot land in the window is not fixed, so this was an intermittent failure under load)
+		if(actor->hitPoints() < c.armour_hp) {
+			c.armour_disturbed++;
+			c.armour_phase = on ? 1 : 3;
+			c.armour_wait = 0;
+			break;
+		}
 		if(on ? worn : bare) {
 			// changed while the walk goes on: the unit moves on after the change
 			if(c.armour_wait < 1000) {
@@ -588,7 +648,10 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 			}
 			if(c.armour_wait < 1030)
 				break; // let it walk on
-			bool walked = distance(actor->pos(), c.armour_at) > 1.0f;
+			// the walk went on: it moved after the change, or it had (nearly) arrived
+			float to_dest = distance(actor->pos(), float3(c.armour_dest));
+			bool walked = distance(actor->pos(), c.armour_at) > 1.0f ||
+						  to_dest < 1.5f * world_units_per_retail_tile;
 			const Actor *ca = cworld.refEntity<Actor>(c.armour_ref);
 			bool client_ok = ca && (on ? wearsArmour(*ca, c.armour_item) : wearsNoArmour(*ca));
 			if(walked)
@@ -699,6 +762,204 @@ void driveCommanded(DeathMatchServer &dms, World &sworld, World &cworld, const G
 	}
 }
 
+// mp29: places an enemy soldier 1.5 tiles from `shooter`, idle, facing it (the --sentry-mp /
+// --overwatch-mp target); false while the squads are not spawned
+Actor *placeSentryTarget(World &sworld, const GameClient &cur, Actor *shooter) {
+	Actor *target = nullptr;
+	for(int n = 0; shooter && n < sworld.entityCount() && !target; n++) {
+		Actor *a = sworld.refEntity<Actor>(n);
+		bool own = false;
+		for(const auto &pc : cur.pcs)
+			own |= a && pc.entityRef() == a->ref();
+		if(a && !own && !a->isDead() && !a->isDying() && a->combatSheet())
+			target = a;
+	}
+	if(!shooter || !target)
+		return nullptr;
+	int3 spot;
+	float3 want = shooter->pos() + float3(1.5f, 0.0f, 0.0f) * world_units_per_retail_tile;
+	if(!sworld.findClosestPos(spot, (int3)shooter->pos(), IBox(int3(want), int3(want) + int3(1)),
+							  shooter->ref()))
+		return nullptr;
+	target->setPos(float3(spot));
+	target->fixPosition();
+	target->setOrder(POrder(new IdleOrder()), true);
+	target->replicate();
+	shooter->setOrder(POrder(new IdleOrder()), true);
+	shooter->faceAt(target->boundingBox().center());
+	shooter->replicate();
+	return target;
+}
+
+vector<Actor *> livingPCs(World &sworld, const GameClient &cur) {
+	vector<Actor *> out;
+	for(const auto &pc : cur.pcs)
+		if(Actor *a = sworld.refEntity<Actor>(pc.entityRef()); a && !a->isDead() && !a->isDying())
+			out.push_back(a);
+	return out;
+}
+
+// mp29 (--sentry-mp, CTB): bot00's soldier next to a held enemy: Off (the MP default, 0x53de60)
+// never shoots; the HUD's Aggressive button (command 0x0e through the client) makes the server's
+// SentryAI shoot it with no attack command; the client sees the mode in the server's state
+void driveSentryMp(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, World &cworld,
+				   const GameClient &cur, MatchChecks &c) {
+	if(c.sn_phase >= 4)
+		return;
+	Actor *shooter = c.sn_shooter ? sworld.refEntity<Actor>(c.sn_shooter) : nullptr;
+	Actor *target = c.sn_target ? sworld.refEntity<Actor>(c.sn_target) : nullptr;
+	if(c.sn_phase > 0 && (!shooter || shooter->isDead() || !target || target->isDead())) {
+		c.sn_phase = 0;
+		c.sn_target = EntityRef();
+	}
+	if(c.sn_phase == 0) {
+		if(c.sn_tries > 20)
+			return;
+		auto own = livingPCs(sworld, cur);
+		shooter = own.empty() ? nullptr : own.front();
+		target = placeSentryTarget(sworld, cur, shooter);
+		if(!target)
+			return;
+		c.sn_tries++;
+		c.sn_shooter = shooter->ref();
+		c.sn_target = target->ref();
+		if(dms.sentryView(c.sn_shooter).mode != 0) // a retry: back to Off first
+			dmc.sendSentry(c.sn_shooter, 0, -1);
+		c.sn_phase = 1;
+		c.sn_wait = 0;
+		return;
+	}
+	c.sn_wait++;
+	target->setHitPoints(target->maxHitPoints());
+	bool attacking = shooter->currentOrder() == OrderTypeId::attack;
+	switch(c.sn_phase) {
+	case 1: // Off: 150 ticks without a shot
+		if(attacking)
+			c.sn_off_fired = true;
+		if(c.sn_wait > 150) {
+			dmc.sendSentry(c.sn_shooter, 2, -1);
+			c.sn_phase = 2;
+			c.sn_wait = 0;
+		}
+		break;
+	case 2: // Aggressive: the server shoots on its own; the client's view follows
+		if(dms.sentryView(c.sn_shooter).mode == 2)
+			c.sn_server_mode = true;
+		if(cworld.gameMode() && dmc.sentryView(c.sn_shooter).mode == 2 && c.sn_server_mode)
+			c.sn_client_mode = true;
+		if(attacking && !dms.commandedTarget(c.sn_shooter))
+			c.sn_fired = true;
+		if(c.sn_fired || c.sn_wait > 1200) {
+			dmc.sendSentry(c.sn_shooter, 0, -1);
+			c.sn_phase = 3;
+			c.sn_wait = 0;
+		}
+		break;
+	case 3: // back to Off
+		if(c.sn_wait > 60) {
+			c.sn_back_off = dms.sentryView(c.sn_shooter).mode == 0;
+			c.sn_phase = 4;
+		}
+		break;
+	}
+}
+
+// mp29 (--overwatch-mp, turn-based server): on bot00's turn its second soldier walks (AP below
+// the maximum) and asks for overwatch: refused (log_overwatchRequiresAP); the first one asks
+// with full AP: armed, its turn is over (0x5072c0); an enemy next to it is then shot for free
+// (0x54dc40) and the shot disarms it
+void driveOverwatchMp(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, World &cworld,
+					  const GameClient &cur, MatchChecks &c) {
+	if(c.ow_phase >= 6)
+		return;
+	if(c.ow_phase > 0 && c.ow_phase < 5 && dms.activeTurnClient() != dmc.currentClientId()) {
+		c.ow_phase = 0; // the turn passed (timer) before the steps were done: next turn
+		return;
+	}
+	auto own = livingPCs(sworld, cur);
+	if(c.ow_phase == 0) {
+		if(c.ow_tries > 20 || own.size() < 2 || dms.activeTurnClient() != dmc.currentClientId())
+			return;
+		c.ow_tries++;
+		c.ow_shooter = own[0]->ref();
+		c.ow_walker = own[1]->ref();
+		c.ow_phase = 1;
+		c.ow_wait = 0;
+		return;
+	}
+	Actor *shooter = sworld.refEntity<Actor>(c.ow_shooter);
+	Actor *walker = sworld.refEntity<Actor>(c.ow_walker);
+	if(!shooter || shooter->isDead() || !walker || walker->isDead()) {
+		c.ow_phase = 0;
+		return;
+	}
+	c.ow_wait++;
+	switch(c.ow_phase) {
+	case 1: // the walker spends AP
+		if(c.ow_wait == 1) {
+			c.ow_full_ap = dms.unitAP(c.ow_walker);
+			int3 dest = int3(walker->pos()) + int3(3, 0, 0) * int(world_units_per_retail_tile);
+			cworld.sendOrder(new MoveOrder(dest, false), c.ow_walker);
+		}
+		if(dms.unitAP(c.ow_walker) < c.ow_full_ap && walker->currentOrder() == OrderTypeId::idle) {
+			c.ow_tb_move_paid = true;
+			dmc.sendOverwatch(c.ow_walker);
+			c.ow_phase = 2;
+			c.ow_wait = 0;
+		} else if(c.ow_wait > 300) {
+			dmc.sendOverwatch(c.ow_walker); // the walk failed: the refusal is still checked
+			c.ow_phase = 2;
+			c.ow_wait = 0;
+		}
+		break;
+	case 2:
+		if(c.ow_wait > 30) {
+			c.ow_refused = !dms.sentryView(c.ow_walker).armed && dms.unitOwnTurn(c.ow_walker);
+			c.ow_shooter_ap = dms.unitAP(c.ow_shooter);
+			dmc.sendOverwatch(c.ow_shooter);
+			c.ow_phase = 3;
+			c.ow_wait = 0;
+		}
+		break;
+	case 3: // armed: the unit's turn is over; the client sees it
+		if(dms.sentryView(c.ow_shooter).armed && !dms.unitOwnTurn(c.ow_shooter))
+			c.ow_armed = true;
+		if(c.ow_armed && dmc.sentryView(c.ow_shooter).armed)
+			c.ow_client_armed = true;
+		if(c.ow_armed && c.ow_client_armed) {
+			c.ow_phase = 4;
+			c.ow_wait = 0;
+		} else if(c.ow_wait > 120) {
+			c.ow_phase = 0;
+		}
+		break;
+	case 4: { // an enemy next to it: shot for free, then disarmed
+		Actor *target = c.ow_target ? sworld.refEntity<Actor>(c.ow_target) : nullptr;
+		if(c.ow_wait == 1 || !target || target->isDead()) {
+			target = placeSentryTarget(sworld, cur, shooter);
+			c.ow_target = target ? target->ref() : EntityRef();
+		}
+		if(target)
+			target->setHitPoints(target->maxHitPoints());
+		if(shooter->currentOrder() == OrderTypeId::attack) {
+			c.ow_fired = true;
+			c.ow_free = dms.unitAP(c.ow_shooter) >= c.ow_shooter_ap;
+			c.ow_phase = 5;
+			c.ow_wait = 0;
+		} else if(c.ow_wait > 1500) {
+			c.ow_phase = 6;
+		}
+		break;
+	}
+	case 5:
+		if(c.ow_wait > 30) {
+			c.ow_disarmed = !dms.sentryView(c.ow_shooter).armed;
+			c.ow_phase = 6;
+		}
+		break;
+	}
+}
+
 void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, World &cworld,
 				const GameClient &cur, MatchChecks &c) {
 	Actor *actor = c.chem_ref ? sworld.refEntity<Actor>(c.chem_ref) : nullptr;
@@ -715,7 +976,10 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, Wor
 		if(!actor)
 			return;
 		c.chem_ref = actor->ref();
-		c.chem_phase = c.chem_used ? (c.book_used ? (c.trap_set ? 7 : 6) : 4) : 1;
+		// mp29: a trap set by a soldier who died is not this one's: only the setter (the trap's
+		// owner handle, 0x5d0750 +0x146) is never boggled, so another one would be boggled on
+		// every try; the new soldier sets a trap of its own
+		c.chem_phase = c.chem_used ? (c.book_used ? 6 : 4) : 1;
 		if(c.trap_disarmed)
 			c.chem_phase = c.pack_chem_used ? (c.pack_book_used ? 13 : 11) : 9;
 		c.chem_wait = 0;
@@ -816,7 +1080,7 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, Wor
 		} else if(!resend(1))
 			c.chem_phase = 9;
 		break;
-	case 8: // the Traps skill on it (own trap: never boggled, a plain failure still disarms)
+	case 8: // the Traps skill on it (own trap: never boggled; a plain failure leaves it set)
 		if(dms.mpTrapCount() <= c.chem_traps0) {
 			if(hasItem(*actor, "sensor_mine")) {
 				c.trap_disarmed = true; // the item came back
@@ -825,10 +1089,19 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, Wor
 				c.chem_phase = 6; // a critical failure set it off: another trap
 			} else
 				c.chem_phase = 9;
-		} else if(c.chem_wait++ % 40 == 0 && c.chem_sends++ < 10)
+		} else if(c.chem_wait > 0) {
+			c.chem_wait--; // the last try's answer
+		} else if(c.chem_sends < 30 &&
+				  dms.unitAP(c.chem_ref) + 0.01f >= float(ap_cost::traps())) {
+			// mp29: a try only when the AP cover it (one the AP do not cover is refused without a
+			// word, so a fixed number of sends at a fixed pace ran out on a low Traps skill
+			// whenever the rolls went the wrong way); a plain failure leaves the trap: again
+			c.chem_sends++;
+			c.chem_wait = 20;
 			dmc.sendSkill(c.chem_ref, c.chem_ref, (int)SkillId::traps);
-		else if(c.chem_sends >= 10)
+		} else if(c.chem_sends >= 30) {
 			c.chem_phase = 9;
+		}
 		break;
 	case 9: // fin18: Mentats into the backpack, used from there (kClientMsgUseBackpackItem)
 	case 11: { // then First Aid Book from the backpack
@@ -999,8 +1272,9 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 		}
 		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
 		if(actor->maxHitPoints() !=
-		   soldierMaxHitPoints(*def) + level_hp + dms.mpEffectMaxHPDelta(actor->ref()))
+		   soldierMaxHitPoints(*def) + level_hp + dms.mpEffectMaxHPDelta(actor->ref())) {
 			checks.sheet_failures++;
+		}
 		if(xp && xp->has_game_def && checks.spent_sheets.insert(actor->ref()).second)
 			checks.levelups_applied++;
 		if(xp) {
@@ -1286,6 +1560,7 @@ int main(int argc, char **argv) {
 			cfg.m_options.respawn_delay = 1;
 		}
 		cfg.m_local_admin = opts.hosted;
+		cfg.m_turn_based = opts.turn_based;
 		cfg.m_password = opts.password;
 
 		printf("Starting self-hosted StressServer on %s (map: %s, max_players: %d)\n",
@@ -1481,6 +1756,16 @@ int main(int argc, char **argv) {
 								if(auto *dms = dynamic_cast<DeathMatchServer *>(
 									   server_world->gameMode()))
 									driveCommanded(*dms, *server_world, *slot.world, *cur, checks);
+							if(opts.sentry_mp && i == 0 && cur && server_world && tick >= 240)
+								if(auto *dms = dynamic_cast<DeathMatchServer *>(
+									   server_world->gameMode()))
+									driveSentryMp(*dms, *server_world, *dmc, *slot.world, *cur,
+												  checks);
+							if(opts.overwatch_mp && i == 0 && cur && server_world && tick >= 240)
+								if(auto *dms = dynamic_cast<DeathMatchServer *>(
+									   server_world->gameMode()))
+									driveOverwatchMp(*dms, *server_world, *dmc, *slot.world, *cur,
+													 checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -1623,6 +1908,10 @@ int main(int argc, char **argv) {
 										break; // --chems: bot00 keeps its AP for the items
 									if(opts.commanded && (i == 0 || pc.entityRef() == checks.cmd_target))
 										continue; // --commanded: the shooter and the target are held
+									if((opts.sentry_mp || opts.overwatch_mp) &&
+									   (i == 0 || pc.entityRef() == checks.sn_target ||
+										pc.entityRef() == checks.ow_target))
+										continue; // mp29: bot00's soldiers and the target are held
 									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
 										if(slot.world->sendOrder(order, pc.entityRef())) {
 											total_orders++;
@@ -1846,6 +2135,16 @@ int main(int argc, char **argv) {
 		if(opts.commanded && (!checks.cmd_set || !checks.cmd_refired || !checks.cmd_cleared))
 			check_failures.push_back("the attack command's commanded target was not kept / shot / "
 									 "cleared on the server");
+		// mp29: the SentryAI modes in MP CTB; overwatch in MP TB
+		if(opts.sentry_mp && (checks.sn_off_fired || !checks.sn_fired || !checks.sn_server_mode ||
+							  !checks.sn_client_mode || !checks.sn_back_off))
+			check_failures.push_back("the MP sentry modes (Off / Aggressive, client -> server -> "
+									 "client) did not work");
+		if(opts.overwatch_mp && (!checks.ow_tb_move_paid || !checks.ow_refused || !checks.ow_armed ||
+								 !checks.ow_client_armed || !checks.ow_fired || !checks.ow_free ||
+								 !checks.ow_disarmed))
+			check_failures.push_back("MP turn-based overwatch (AP test, arm, free shot, disarm) "
+									 "did not work");
 		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
 			check_failures.push_back("a Say: did not reach the other players' views");
 		if(opts.hosted) {
@@ -1951,10 +2250,22 @@ int main(int argc, char **argv) {
 			printf("Commanded target:   set=%d refired=%d (attacks %d) cleared=%d tries=%d\n",
 				   (int)checks.cmd_set, (int)checks.cmd_refired, checks.cmd_attacks,
 				   (int)checks.cmd_cleared, checks.cmd_tries);
+		if(opts.sentry_mp)
+			printf("Sentry MP:          off_fired=%d server_mode=%d client_mode=%d fired=%d "
+				   "back_off=%d tries=%d\n",
+				   (int)checks.sn_off_fired, (int)checks.sn_server_mode, (int)checks.sn_client_mode,
+				   (int)checks.sn_fired, (int)checks.sn_back_off, checks.sn_tries);
+		if(opts.overwatch_mp)
+			printf("Overwatch MP TB:    move_paid=%d refused=%d armed=%d client=%d fired=%d "
+				   "free=%d disarmed=%d tries=%d\n",
+				   (int)checks.ow_tb_move_paid, (int)checks.ow_refused, (int)checks.ow_armed,
+				   (int)checks.ow_client_armed, (int)checks.ow_fired, (int)checks.ow_free,
+				   (int)checks.ow_disarmed, checks.ow_tries);
 		if(opts.chems)
-			printf("Armour mid-walk:    on=%d off=%d client=%d failures=%d tries=%d\n",
+			printf("Armour mid-walk:    on=%d off=%d client=%d failures=%d tries=%d hit=%d\n",
 				   (int)checks.armour_on_walk, (int)checks.armour_off_walk,
-				   (int)checks.armour_replicated, checks.armour_failures, checks.armour_tries);
+				   (int)checks.armour_replicated, checks.armour_failures, checks.armour_tries,
+				   checks.armour_disturbed);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)
