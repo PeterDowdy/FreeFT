@@ -109,9 +109,10 @@ int retailForcePick(const vector<Pair<int>> &weights, int rand15, const Enabled 
 			return idx;
 	return -1;
 }
-// Landscape pick (0x6bab20): r = rand15 % sumW; the first landscape whose running sum >= r. The
-// sum includes the zero weights, so with r == 0 the first landscape (missionY01) is chosen even
-// if its weight is 0 (retail quirk). `count` is the number of landscapes in the cell vector.
+// Landscape pick (0x6bab20): r = rand15 % sumW; the first landscape whose running sum > r, as
+// the force pick does; -1 when the weights sum to 0. Retail bug W3: retail picked the first
+// running sum >= r and returned landscape 0 (missionY01) on r == 0, so a zero-weight landscape
+// could be chosen; fixed. `count` is the number of landscapes in the cell vector.
 int retailLandscapePick(const vector<Pair<int>> &weights, int count, int rand15);
 
 

@@ -95,8 +95,8 @@ const string Ammo::paramDesc() const {
 
 // Retail "Ammo: 30/30 [Ball]" (r3_inv): the loaded ammo's "Ammo Variant" (items/Ammo/*.ent)
 // shown by its locale/game/ammo.txt name_<variant> text. Ammo with no variant shows nothing.
-// ammo50CalDU's variant is misspelt "Depleted Uranuim" in the .ent, so it misses the
-// name_Depleted Uranium entry; shown as spelt (retail's fallback for a missing key not seen).
+// Retail bug I6: ammo50CalDU's variant is misspelt "Depleted Uranuim" in the .ent, so retail
+// missed the locale key name_Depleted Uranium; fixed: the DU ammo shows that key's text.
 const char *retailAmmoVariant(const string &ammo_id) {
 	static const std::pair<const char *, const char *> table[] = {
 		{"9mm_ball", "Ball"},
@@ -108,7 +108,7 @@ const char *retailAmmoVariant(const string &ammo_id) {
 		{"12ga_flechette", "Jacketed Hollow Point"},
 		{"12ga_rubber", "Non-Lethal"},
 		{"12ga_slug", "Composite"},
-		{"50_du", "Depleted Uranuim"},
+		{"50_du", "Depleted Uranium"},
 		{"40mm_grenade", "Explosive"},
 		{"rocket_ap", "Armour Piercing"},
 		{"rocket_he", "Explosive"},

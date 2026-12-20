@@ -454,6 +454,12 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	onImpact(damage_type, damage, force, source, 0.0f, 0.0f);
 }
 
+void Actor::onRetailRam(int damage, const float3 &force, EntityRef driver) {
+	DeliberateHitScope deliberate;
+	// FreeFT bludgeoning = retail Normal (normalThresh / normalResist); FMJ armour mult 1.0
+	onImpact(DamageType::bludgeoning, float(damage), force, driver, 0.0f, 0.0f);
+}
+
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
 	// Burrowed actors come out when hit. Deactivated ones (retail move state "Deactivate",
@@ -478,12 +484,6 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 				return;
 		}
 	}
-
-	// Retail Actor damage 0x54b720 -> 0x502200 (0x54bb73): a squad unit's hit on a living AI
-	// unit lowers that unit's team alignment towards the squad by 1 (current matrix only)
-	if(!isClient() && source && source != ref() && !isDead())
-		if(auto *spm = SinglePlayerMode::activeInstance())
-			spm->retailAlignmentEvent(source, ref(), retail_alignment_damage);
 
 	// Pyromaniac fire x 1.15 belongs to the weapon damage roll (0x5d9b9a), before armour.
 	const SoldierRPG *src_sheet = nullptr;
@@ -603,10 +603,11 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		// (retail turrets are actors: FreeFT Turret sources count too)
 		const ThinkingEntity *src = refEntity<ThinkingEntity>(source);
 		if(src && world() && world()->factionsHostile(factionId(), src->factionId())) {
-			// 0x53ef80 starts with 0x2c4: the commanded target (FreeFT: the CTB persistent
-			// attack) and the current sentry target are dropped, the next think is due now
-			if(sp)
-				sp->clearAutoAttack(ref());
+			// 0x53ef80 starts with 0x2c4: the current sentry target is dropped, the next think
+			// is due now. Retail bug A18: 0x2c4 also dropped the commanded target (FreeFT: the
+			// CTB persistent attack), even when the shooter was that target, and an Off sentry
+			// then stopped attacking; fixed: a player's attack command stands until a new
+			// command or the target's death (the search still looks at it first)
 			rpg->sentry_target = EntityRef();
 			rpg->sentry_next_think = 0.0;
 			Weapon w = m_inventory.weapon();
@@ -670,6 +671,14 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	bool will_interrupt = damage > 0.0f && random() <= interruptChance(damage_type, damage, force);
 
 	if(!will_dodge) {
+		// Retail Actor damage 0x54b720 -> 0x502200 (0x54bb73): a squad unit's hit on a living AI
+		// unit lowers that unit's team alignment towards the squad by 1 (current matrix only).
+		// Retail bug A14: retail did it for every damage event, even 0 after armour, so one
+		// harmless hit made a neutral team (base 0: no drift back) hostile for good; fixed:
+		// only a hit that does damage counts
+		if(!isClient() && source && source != ref() && !isDead() && int(damage) > 0)
+			if(auto *spm = SinglePlayerMode::activeInstance())
+				spm->retailAlignmentEvent(source, ref(), retail_alignment_damage);
 		m_hit_points -= int(damage);
 		if(!isClient())
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
@@ -1058,12 +1067,26 @@ bool Actor::useStimpakOn(Actor &patient) {
 	// Backpack entries, then both hands (vfunc 0x54c); the first highest value wins
 	int best_entry = -1, best_hand = -1;
 	float best_value = 0.0f;
+	// Retail bug I3: 0x5c5210 scored only the instant hitPoints roll, so the super stimpak (its
+	// heal is the first timed stage's +75 HP) scored 0 and was never used; fixed: an item
+	// without an instant hitPoints roll is scored (and heals) by its first stage's hitPoints
+	auto heal_range = [](const OtherItemProto &proto) -> Pair<int> {
+		if(proto.instant_attrib == "hitPoints")
+			return {proto.instant_min, proto.instant_max};
+		for(auto &stage : proto.stages)
+			if(stage.enabled) {
+				for(auto &[name, delta] : stage.status)
+					if(name == "hitPoints" && delta > 0)
+						return {delta, delta};
+				break;
+			}
+		return {0, 0};
+	};
 	auto value = [&](const Item &item) {
 		if(item.isDummy() || item.type() != ItemType::other)
 			return 0.0f;
-		const auto &proto = static_cast<const OtherItemProto &>(item.proto());
-		return aiHealItemValue(proto.instant_attrib == "hitPoints", proto.instant_min,
-							   proto.instant_max, patient.m_hit_points, max_hp);
+		auto [lo, hi] = heal_range(static_cast<const OtherItemProto &>(item.proto()));
+		return aiHealItemValue(hi > 0, lo, hi, patient.m_hit_points, max_hp);
 	};
 	for(int n = 0; n < m_inventory.size(); n++)
 		if(float v = value(m_inventory[n].item); v > best_value) {
@@ -1079,9 +1102,8 @@ bool Actor::useStimpakOn(Actor &patient) {
 	if(best_entry == -1 && best_hand == -1)
 		return false;
 	const Item &item = best_hand != -1 ? m_inventory.handItem(best_hand) : m_inventory[best_entry].item;
-	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
-	int heal = proto.instant_min + min(proto.instant_max - proto.instant_min,
-									   int(random() * float(proto.instant_max - proto.instant_min + 1)));
+	auto [heal_min, heal_max] = heal_range(static_cast<const OtherItemProto &>(item.proto()));
+	int heal = heal_min + min(heal_max - heal_min, int(random() * float(heal_max - heal_min + 1)));
 	if(best_hand != -1)
 		m_inventory.consumeHand(best_hand, 1);
 	else
@@ -1710,7 +1732,11 @@ void Actor::fillRetailHitGeometry(HitChanceParams &p, const Entity *target,
 		p.line_objects = count;
 	}
 
-	if(target_unit && std::abs(self.pos().x - target->pos().x) >= 3.0f * world_units_per_retail_tile) {
+	// Cover gate (0x616dfe): attacker -> target distance >= 3 tiles. Retail bug C10: the y / z
+	// deltas were read from slots holding ints, as float bit patterns (about 0), so only the x
+	// separation counted; fixed: the full distance, as the code evidently computes.
+	float3 cover_delta = target->pos() - self.pos();
+	if(target_unit && retailCoverGate(cover_delta.x, cover_delta.y, cover_delta.z)) {
 		// 4 rays to the target's sides at 1/3 and 2/3 of its height
 		float3 dir = target->pos() - self.pos();
 		float3 side = normalize(float3(-dir.z, 0.0f, dir.x));

@@ -86,9 +86,9 @@ int retailCritWeight(CritTable, int location, int effect);
 
 // Rolls the effect table. `roll` is 1..100 (see retailCritEffectRoll). Replicates the retail
 // walk exactly, including the "multiple" case (roll >= row total: rolls again in
-// [50, total-5] and [1, 49] and combines both results) and the HtH tables' column walk
-// (0x61C6C0 advances 9 bytes per effect, i.e. reads row location + k, column 0 - retail
-// behaviour, kept as is).
+// [50, total-5] and [1, 49] and combines both results). Retail bug C1: the HtH tables' walk
+// (0x61C6C0) advanced 9 bytes per effect, i.e. read row location + k, column 0; fixed: the
+// HtH tables are walked across the location's row like the general table (0x61C550).
 CritResult rollRetailCrit(CritTable, RetailLoc, int roll, const CritRandom &);
 
 // Effect roll: rand(1, margin + 1) + rand(0, 100); Better Criticals x1.2; Heavy Handed

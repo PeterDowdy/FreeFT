@@ -558,6 +558,15 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 			world.sendOrder(new EquipItemOrder(leather), ref);
 			step(120);
 			check(invp->armour() == leather, "leather armour (no requirement) goes on");
+			// Retail bug C13 fixed: a vehicle ram goes through the target's armour
+			if(invp->armour() == leather) {
+				int hp = actor->hitPoints();
+				actor->setHitPoints(hp + 100);
+				actor->onRetailRam(12, float3(), EntityRef());
+				int taken = hp + 100 - actor->hitPoints();
+				actor->setHitPoints(hp);
+				check(taken >= 0 && taken < 12, "a ram of 12 on leather armour does less (C13)");
+			}
 		}
 	}
 
@@ -603,6 +612,71 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 	return failures;
 }
 
+// Retail bugfix line, bfw: I3 (AI uses the super stimpak), I5 (pulse rifle ST 3), M1 (a
+// mission counts once), M2 (mission01's death text key)
+static int testBugfixBfwItemsCampaign(World &world, SinglePlayerMode &sp, Actor *actor) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-60s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	// I3: the AI heal pick scores the super stimpak by its first stage (+75 HP) and uses it
+	ProtoIndex super_idx = findProto("super_stimpak", ProtoId::other);
+	if(super_idx.isValid() && actor->maxHitPoints() > 1) {
+		Item super_stim(super_idx);
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		for(auto id : {"ultra_stimpak", "trauma_kit", "healing_powder", "stimpak"}) {
+			ProtoIndex other = findProto(id, ProtoId::other);
+			for(int n; other.isValid() && (n = inv.find(Item(other))) != -1;)
+				inv.remove(n, inv[n].count);
+		}
+		actor->giveItem(super_stim, 1);
+		int old_hp = actor->hitPoints();
+		actor->setHitPoints(1);
+		int before = inv.find(super_stim) == -1 ? 0 : inv[inv.find(super_stim)].count;
+		bool used = actor->useStimpakFromInventory();
+		int after = inv.find(super_stim) == -1 ? 0 : inv[inv.find(super_stim)].count;
+		check(used && after == before - 1 &&
+				  actor->hitPoints() == min(actor->maxHitPoints(), 1 + 75),
+			  format("AI uses the super stimpak: +75 HP (HP %, bug I3 fixed)", actor->hitPoints()));
+		actor->setHitPoints(old_hp);
+	} else
+		check(false, "super_stimpak proto and a unit with HP");
+
+	// I5: the prototype pulse rifle needs ST 3, as its description says
+	ProtoIndex pulse = findProto("yk42b_pulse_rifle", ProtoId::weapon);
+	check(pulse.isValid() && Weapon(Item(pulse)).proto().min_str == 3,
+		  "prototype pulse rifle needs ST 3 (bug I5 fixed)");
+
+	// M1: two Mission Complete actions for one mission credit the player character once
+	auto &state = SinglePlayerMode::campaignState();
+	vector<Pair<string, int>> counts;
+	for(auto &name : state.squad_roster)
+		if(auto it = state.soldiers.find(name); it != state.soldiers.end() && it->second.esh_rank < 0)
+			counts.emplace_back(name, it->second.missions_completed);
+	TriggerOp op;
+	op.name = "Mission Complete";
+	op.p1 = "MISSION_NAME_BFW_TEST";
+	for(int n = 0; n < 3; n++)
+		sp.triggerVM().runAction(op, world, sp);
+	bool once = !counts.empty();
+	for(auto &[name, count] : counts)
+		once &= state.soldiers[name].missions_completed == count + 1;
+	check(once, "a mission completed twice counts once (bug M1 fixed)");
+
+	// M2: mission01's Set Death Text M01_FAILUREA1 shows M01_FAILUREA
+	string old_key = sp.triggerVM().failureTextKey();
+	TriggerOp death;
+	death.name = "Set Death Text";
+	death.p1 = "M01_FAILUREA1";
+	sp.triggerVM().runAction(death, world, sp);
+	check(sp.triggerVM().failureTextKey() == "M01_FAILUREA",
+		  "mission01 death text uses M01_FAILUREA (bug M2 fixed)");
+	death.p1 = old_key;
+	sp.triggerVM().runAction(death, world, sp);
+	return failures;
+}
+
 // ai16: empty Hand2 kicks (0x5581a0), attack check flags in one place (0x610d20)
 static int testAi16KickAndFlags(World &world, Actor *actor, SinglePlayerMode &sp) {
 	int failures = 0;
@@ -639,6 +713,18 @@ static int testAi16KickAndFlags(World &world, Actor *actor, SinglePlayerMode &sp
 		  "kick AP from the kick proto's mode");
 	check(!(actor->retailAttackFlags(none, *target) & attack_bad_weapon),
 		  "kick: no flag 0x04");
+	// Retail bug C12 fixed: Bonus HtH Attacks = HtH attacks cost 1 AP less, no damage bonus
+	if(SoldierRPG *hth_rpg = sp.soldierRPGForEntity(actor->ref())) {
+		int kick_ap = sp.weaponAPCost(actor, AttackMode::kick, 0);
+		bool crit = false;
+		float dmg = sp.rpgDamageMultiplier(actor->ref(), inv.dummyWeapon(), 0.5f, crit);
+		hth_rpg->perks.push_back("Bonus HtH Attacks");
+		check(sp.weaponAPCost(actor, AttackMode::kick, 0) == max(2, kick_ap - 1),
+			  "Bonus HtH Attacks: kick costs 1 AP less (C12)");
+		check(sp.rpgDamageMultiplier(actor->ref(), inv.dummyWeapon(), 0.5f, crit) == dmg,
+			  "Bonus HtH Attacks: no unarmed damage bonus (C12)");
+		hth_rpg->perks.pop_back();
+	}
 	actor->addInjuries(Actor::injury_left_leg);
 	check(actor->retailCanAttackWith(false) == RetailUseReason::leg_broken,
 		  "kick with a crippled leg: Leg broken (CanUseItem kick slot)");
@@ -785,17 +871,24 @@ static int testAi17Sentry(World &world, Actor *actor, SinglePlayerMode &sp, Sold
 	check(!call_shot || rpg.sentry_aim_zone == 1, "the command's aim location becomes +0x1b5");
 	rpg.sentry_aim_zone = aim_zone_aimed_torso;
 	rpg.aim_zone = old_zone;
-	// 0x53ef80 -> 0x2c4: a hostile hit drops the commanded target
+	// 0x53ef80 -> 0x2c4: a hostile hit drops the sentry target. Retail bug A18 fixed: the
+	// commanded target (the persistent attack) is kept (retail dropped it, even when the shooter
+	// was that target). No AP: the kept attack does not fire during the check.
 	rpg.sentry_target = target->ref();
 	rpg.sentry_next_think = 1e9;
+	rpg.ap = 0.0f;
 	actor->onImpact(DamageType::bludgeoning, 0.0f, float3(), target->ref());
+	check(sp.hasAutoAttack(ref) && sp.autoAttackTarget(ref) == target->ref(),
+		  "hit by its target: commanded target kept (A18)");
+	check(!rpg.sentry_target && rpg.sentry_next_think == 0.0,
+		  "hit by a hostile: sentry target cleared, think due at once");
 	for(int f = 0; f < 120 && actor->currentOrder() != OrderTypeId::idle; f++) {
 		world.simulate(1.0 / 60.0);
 		actor = world.refEntity<Actor>(ref);
 	}
-	check(!sp.hasAutoAttack(ref), "hit by a hostile: commanded target cleared");
-	check(!rpg.sentry_target && rpg.sentry_next_think == 0.0,
-		  "hit by a hostile: sentry target cleared, think due at once");
+	check(sp.hasAutoAttack(ref), "after the hit: the persistent attack goes on (A18)");
+	sp.clearAutoAttack(ref);
+	rpg.sentry_target = EntityRef();
 	bool listed = false;
 	for(auto a : rpg.sentry_attackers)
 		listed |= a == target->ref();
@@ -1275,6 +1368,8 @@ int testRetailItems(const string &map_name) {
 	failures += testRetailHandsAndInstances(world, *sp, actor, rpg);
 	failures += testRetailUseChecks(world, actor, rpg);
 	actor = world.refEntity<Actor>(ref);
+	failures += testBugfixBfwItemsCampaign(world, *sp, actor);
+	actor = world.refEntity<Actor>(ref);
 	failures += testAi15AttackCheck(world, actor, rpg);
 	actor = world.refEntity<Actor>(ref);
 	failures += testAi16KickAndFlags(world, actor, *sp);
@@ -1343,6 +1438,37 @@ int testRetailTeams(const string &map_name) {
 			  format("Sentries (%) and Raiders (%) ignore each other", sf.size(), rf.size()));
 		check(allOf(rf, [&](int f) { return world->factionsHostile(f, 0); }),
 			  "Raiders are hostile to the squad");
+	}
+
+	// Retail bug A14 fixed: a squad hit on an AI unit lowers its team's alignment towards the
+	// squad (0x54bb73 -> 0x502200) only when it does damage (retail: every damage event, so a
+	// 0-damage hit made a neutral team hostile for good)
+	{
+		auto w = makeWorld();
+		auto *wsp = dynamic_cast<SinglePlayerMode *>(w->gameMode());
+		const auto &rel = w->factions();
+		const PlayableCharacter *pc = wsp ? wsp->pcAt(0) : nullptr;
+		Actor *victim = nullptr;
+		for(int n = 0; n < w->entityCount() && pc && !victim; n++)
+			if(auto *a = w->refEntity<Actor>(n);
+			   a && !a->isDead() && !wsp->isMissionPC(a->ref()) && a->retailTeam() >= 0 &&
+			   a->retailTeam() != rel.squadTeam() && a->factionId() != neutral_faction_id &&
+			   rel.alignmentTowards(a->retailTeam(), rel.squadTeam()) > -10 &&
+			   a->hitPoints() > 20)
+				victim = a;
+		check(victim != nullptr, "map has an AI unit to hit");
+		if(victim) {
+			int team = victim->retailTeam(), before = rel.alignmentTowards(team, rel.squadTeam());
+			victim->onImpact(DamageType::bullet, 0.0f, float3(0.0f, 0.0f, 0.0f), pc->entityRef());
+			check(rel.alignmentTowards(team, rel.squadTeam()) == before,
+				  format("0-damage hit on team %: alignment stays %", rel.teamName(team), before));
+			victim->onImpact(DamageType::bullet, 8.0f, float3(0.0f, 0.0f, 0.0f), pc->entityRef(),
+							 0.0f, 1.0f);
+			check(rel.alignmentTowards(team, rel.squadTeam()) ==
+					  game::retailAlignmentChange(before, game::retail_alignment_damage),
+				  format("8-damage hit: alignment % -> %", before,
+						 rel.alignmentTowards(team, rel.squadTeam())));
+		}
 	}
 
 	// Pick a friendly (faction 0) team and a hostile team present on the map
@@ -3970,6 +4096,21 @@ int testFin26Commands(World &world, SinglePlayerMode &sp, EntityRef ref, EntityR
 			dropped = taken && count2 == count - 1 && actor->isClimbing() &&
 					  !actor->hasPendingOrders();
 		}
+		// Retail bug I2 (fixed): a steal while climbing is refused before the steal AP are
+		// charged (retail paid them, then refused)
+		bool steal_kept_ap = true;
+		if(Actor *victim = other ? world.refEntity<Actor>(other) : nullptr; victim) {
+			CombatMode old_cm = SinglePlayerMode::campaignState().combat_mode;
+			SinglePlayerMode::campaignState().combat_mode = CombatMode::ctb;
+			float old_ap = rpg->ap;
+			rpg->ap = 20.0f;
+			bool caught = false;
+			sp.stealItem(actor, victim, 0, 1, false, caught);
+			steal_kept_ap = rpg->ap == 20.0f && !caught && actor->isClimbing();
+			rpg->ap = old_ap;
+			SinglePlayerMode::campaignState().combat_mode = old_cm;
+		}
+		check(steal_kept_ap, "steal while climbing: refused, no AP spent (bug I2 fixed)");
 		bool still = actor->currentOrder() == OrderTypeId::move && actor->isClimbing();
 		settle();
 		check(!use_taken && still && distance(actor->pos(), float3(link.top)) < 2.5f,
@@ -4557,7 +4698,7 @@ int testRetailNpcs(const string &map_name) {
 		}
 	}
 
-	// Glowing One squad member: an NPC within 10 tiles gets 2 rads at once (resist < 100)
+	// Glowing One squad member: an NPC within 10 tiles gets its dose at once
 	{
 		auto world2 = makeWorld();
 		auto *sp2 = dynamic_cast<SinglePlayerMode *>(world2->gameMode());
@@ -4578,7 +4719,8 @@ int testRetailNpcs(const string &map_name) {
 			rpg->traits.push_back("Glowing One");
 			int before = npc->npcRadiation();
 			sp2->tick(1.0 / 60.0);
-			check(npc->npcRadiation() == before + 2,
+			// retail bug C15 fixed: 2 x (100 - resist) / 100 (retail: 2 below 100 % resist)
+			check(npc->npcRadiation() == before + retailGlowingAuraRads(npc->npcRadResist()),
 				  format("Glowing One aura doses NPC '%' (% -> % rads)", npc->proto().id, before,
 						 npc->npcRadiation()));
 		} else

@@ -160,14 +160,19 @@ int Actor::retailBystanderChance(const Weapon &weapon, AttackMode mode, const Ac
 		p.targeting_computer = retailPerkRank(*rpg, "Targeting Computer") > 0 ||
 							   std::count(rpg->traits.begin(), rpg->traits.end(),
 										  "Targeting Computer");
-		p.night_vision = retailPerkRank(*rpg, "Night Vision");
 	} else {
 		p.targeting_computer = retailNpcTrait(retail_trait_targeting_computer);
 	}
 	// 0x618853..0x618894: the attacker's vehicle (+0x193) moving (vfunc 0x374)
 	p.vehicle_moving = sp && sp->firesFromMovingVehicle(ref());
+	// Retail bug C7 fixed: the light factor of 0x615e80 (light at the bystander, Night Vision,
+	// Night Scope / Glowing One), where retail discarded the light
+	if(sp)
+		p.light = sp->hitLightFactor(ref(), &bystander, weapon);
+	else if(world())
+		p.light = SinglePlayerMode::mpHitLightFactor(*world(), rpg, &bystander, weapon);
 	int bits = effectiveInjuries();
-	p.both_arms_crippled = (bits & injury_arms) == injury_arms;
+	p.right_arm_crippled = bits & injury_right_arm;
 	p.left_arm_crippled = bits & injury_left_arm;
 	p.blind = bits & injury_blinded;
 	p.winded_or_concussed = bits & (injury_winded_any | injury_concussed);
@@ -330,12 +335,19 @@ vector<RetailRound> Actor::planRetailRounds(const Weapon &weapon, AttackMode mod
 		int skill = retailAttackSkill(weapon, wmode);
 		if(spread == RetailSpread::spray && retailBurstTotal(chances, skill) < 1)
 			return out; // 0x614739: nothing fires
-		hits = retailBurstHits(chances, rounds, skill, rand_fn);
+		// Retail bug C8 fixed: the 70 cap is for the other units, not the aimed living target
+		int primary = -1;
+		if(spread != RetailSpread::spray && target_alive)
+			for(size_t i = 0; i < units.size(); i++)
+				if(units[i].second == target_actor)
+					primary = int(i);
+		hits = retailBurstHits(chances, rounds, skill, rand_fn, primary);
 		// Units reached while rounds remained (0x614c80 loop order) were shot at
 		int remaining = rounds, total = retailBurstTotal(chances, skill);
 		for(size_t i = 0; i < units.size() && remaining > 0; i++)
 			if(chances[i] > 0) {
-				remaining -= retailBurstShare(chances[i], rounds, total, remaining);
+				remaining -= retailBurstShare(chances[i], rounds, total, remaining,
+											  int(i) != primary);
 				shot_at[i] = true;
 			}
 	}
