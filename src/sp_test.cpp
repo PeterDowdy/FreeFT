@@ -4567,7 +4567,7 @@ int testRetailNpcs(const string &map_name) {
 		}
 	}
 
-	// Glowing One squad member: an NPC within 10 tiles gets 2 rads at once (resist < 100)
+	// Glowing One squad member: an NPC within 10 tiles gets its dose at once
 	{
 		auto world2 = makeWorld();
 		auto *sp2 = dynamic_cast<SinglePlayerMode *>(world2->gameMode());
@@ -4588,7 +4588,8 @@ int testRetailNpcs(const string &map_name) {
 			rpg->traits.push_back("Glowing One");
 			int before = npc->npcRadiation();
 			sp2->tick(1.0 / 60.0);
-			check(npc->npcRadiation() == before + 2,
+			// retail bug C15 fixed: 2 x (100 - resist) / 100 (retail: 2 below 100 % resist)
+			check(npc->npcRadiation() == before + retailGlowingAuraRads(npc->npcRadResist()),
 				  format("Glowing One aura doses NPC '%' (% -> % rads)", npc->proto().id, before,
 						 npc->npcRadiation()));
 		} else
