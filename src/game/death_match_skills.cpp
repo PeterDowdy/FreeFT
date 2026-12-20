@@ -390,14 +390,14 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 		string msg = SinglePlayerMode::applyLockpick(target, rpg->skills[(int)SkillId::lockpick],
 													 name, xp_value);
 		m_world.replicate(target);
-		// xpflag quirk: XP only from the second success on an object
-		if(xp_value > 0 && !m_xpflag_objects.insert(target_ref.index()).second)
+		// Retail bug S9: XP only from the second success on an object; fixed: the first only
+		if(xp_value > 0 && m_xpflag_objects.insert(target_ref.index()).second)
 			addMpXP(user_ref, retailSkillXP(xp_value));
 		return msg;
 	}
 
 	if(skill_id == int(SkillId::traps)) {
-		// Disarm a map trap (0x5d0750) as the campaign does; MP traps carry no xpflag
+		// Disarm a map trap (0x5d0750) as the campaign does
 		Trigger *trap = dynamic_cast<Trigger *>(target);
 		if(!trap || trap->classId() != TriggerClassId::trap_zone || !trap->isActive()) {
 			// A trap a player set (blk1): the nearest one this player knows in reach, as the
@@ -417,7 +417,8 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 		auto cf_traits = retailCritFailTraits(*rpg);
 		params.jinxed = cf_traits.doubled;
 		params.can_crit_fail = cf_traits.can_crit_fail;
-		auto outcome = retailDisarmTrap(params, rollD100(), rollD100());
+		int diff = 0;
+		auto outcome = retailDisarmTrap(params, rollD100(), rollD100(), &diff);
 		string thing = trap->tag().empty() ? string("trap") : trap->tag();
 		switch(outcome) {
 		case RetailDisarmOutcome::boggled:
@@ -428,6 +429,9 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 		case RetailDisarmOutcome::disarmed:
 			trap->setActive(false);
 			m_world.replicate(trap);
+			// Retail bug S10: no XP in retail (xpflag never set); fixed as the campaign
+			if(int xp = retailDisarmXP(true, diff, params.difficulty, /*xp_given*/ false); xp > 0)
+				addMpXP(user_ref, xp);
 			return reasonLine("trapDisarm", "<user> disarmed the <thing>.", name, thing);
 		default: {
 			int dmg = trap->damage() > 0 ? trap->damage() : 35;
@@ -442,7 +446,8 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 
 	if(skill_id == int(SkillId::science)) {
 		// ScienceSwitch / PowerNode (0x5baac0 -> 0x5b9e30): Science - "Science Difficulty"
-		// roll; XP clamp(max(difficulty, 25)) with the xpflag quirk. The MP server has no
+		// roll; XP clamp(max(difficulty, 25)) for the first success (retail bug S9 fixed:
+		// retail gave it only from the second). The MP server has no
 		// trigger scripts, so a used console changes nothing else.
 		Trigger *sw = dynamic_cast<Trigger *>(target);
 		if(!sw || sw->classId() != TriggerClassId::switch_zone ||
@@ -456,7 +461,7 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 		if(!roll.success)
 			return reasonLine("failedScience", "Failed to execute any commands through the console.",
 							  name);
-		if(!m_xpflag_objects.insert(target_ref.index()).second)
+		if(m_xpflag_objects.insert(target_ref.index()).second)
 			addMpXP(user_ref, retailSkillXP(max(difficulty, 25)));
 		return reasonLine("usedScience", "Console activated.", name);
 	}
@@ -715,16 +720,16 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 		sendPcState(client_id); // the caught counter closes the steal window
 		return line;
 	}
-	if(stale) {
-		addMpXP(thief_ref, retail_steal_fail_xp);
+	if(stale) // retail bug S11: retail gave 15 XP here; fixed: no XP
 		return "";
-	}
 	// 0x55a442..0x55a5eb: move the stack; back to the source if the target cannot take it
 	src.remove(inv_idx, count);
 	if(dst.add(item, count) == -1) {
 		src.add(item, count);
 		return "Inventory full.";
 	}
+	if(!same_player) // retail bug S11: retail gave no XP for a successful steal; fixed
+		addMpXP(thief_ref, retail_steal_xp);
 	thief->replicate();
 	victim->replicate();
 	return "";

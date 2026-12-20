@@ -4,6 +4,7 @@
 #include "game/death_match.h"
 #include "game/mp_char_sheet.h"
 #include "game/mp_screens.h"
+#include "game/retail_effects.h"
 #include "game/retail_formulas.h"
 #include "game/actor.h"
 #include "game/chr_format.h"
@@ -4020,13 +4021,15 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 		skill = retailRepairSkill(skill, retailHasTrait(*trpg, "Tight Nuts"));
 	int heal_rate = trpg ? retailDerivedStats(*trpg).heal_rate : 1;
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
-	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
+	int d100_a = std::rand() % 100 + 1;
+	auto roll = retailMedicRoll(*rpg, skill, d100_a, std::rand() % 100 + 1);
+	bool success = roll.success, crit = roll.critical; // retail bug S2: crit was always set
 	string msg;
 	int xp = 0; // retail heal XP (0x57a1d4 ...), to the healer only
 	if(!doctor) {
 		if(success) {
 			int lo, hi;
-			retail::firstAidHealRange(skill, healer, true, lo, hi);
+			retail::firstAidHealRange(skill, healer, crit, lo, hi);
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
 			target->adjustHitPoints(min(v, missing));
 			xp += retailSkillXP(min(v, missing));
@@ -4034,6 +4037,8 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 			msg = int(target->hitPoints()) >= max_hp ?
 					  reason("healFull", "<thing> was fully healed.") :
 					  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		} else if(!crit) {
+			msg = reason("healFail", "<user> failed to heal <thing>.");
 		} else {
 			// Critical failure (0x57a2b9): a random location 1..7 is injured unless it is
 			int loc = 1 + std::rand() % 7;
@@ -4055,19 +4060,28 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 		}
 	} else if(success) {
 		bool had_bandages = tstate.bandages > 0;
-		if(crippled) {
+		if(crippled && crit) {
 			for(int b = Actor::injury_concussed; b <= Actor::injury_left_leg; b <<= 1)
 				xp += (injuries & b) ? 15 : 0; // 15 XP per location
 			target->clearInjuries();
 			msg = reason("healAllCripples", "Healed all cripples on <thing>.");
+		} else if(crippled) {
+			// 0x57ab2b: without a critical only the first injured slot (bug S2), 15 XP
+			int slot = Actor::firstInjurySlot(injuries);
+			target->healInjuries(Actor::injurySlotBit(slot));
+			xp += 15;
+			msg = reason("healLocation", "<location_string> was healed.", 0,
+						 combat_text::locationName("Humanoid", slot));
 		}
-		if(!had_bandages && !crippled) {
+		if(crit && !had_bandages && !crippled) {
 			xp += 30;
-			target->adjustHitPoints(missing); // 0x57abc3: full heal
-			tstate.bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
+			target->adjustHitPoints(missing); // 0x57abc3: full heal (critical only)
+			// Retail bug S3: 0x57ac0c decremented unconditionally, so the counter went to -1;
+			// fixed: it stops at 0
+			tstate.bandages = max(0, tstate.bandages - 1);
 			msg = reason("healFull", "<thing> was fully healed.");
 		} else {
-			tstate.bandages--;
+			tstate.bandages = max(0, tstate.bandages - 1); // bug S3: not below 0
 			int lo, hi;
 			retail::doctorHealRange(skill, healer, lo, hi);
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());

@@ -128,7 +128,7 @@ int retailForceMemberCount(int min_units, int max_units, int rand15) {
 float retailLongSkillAPAfter(float ap, float cost) {
 	if(ap < cost)
 		return 0.0f;
-	return std::max(0.0f, ap - 2.0f * cost);
+	return std::max(0.0f, ap - cost);
 }
 
 float retailFloatingTextSeconds(int text_length) {

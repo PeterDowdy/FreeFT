@@ -761,15 +761,15 @@ int retailRadiationLevel(int rads) {
 }
 
 RetailRadiationPenalty retailRadiationPenalty(int level) {
-	// 0x8a9110: {ST, PE, EN, CH, IN, AG, (unused), healRate} per level
+	// 0x8a9110: {ST, PE, EN, CH, IN, AG, LK, healRate} per level. Retail bug S6: 0x57bb50 never
+	// applied the 7th column (LK -5 / -15 / -20 at levels 3..5); fixed: it lowers Luck.
 	static const int table[6][8] = {{0, 0, 0, 0, 0, 0, 0, 0},		{-1, 0, 0, 0, 0, 0, 0, 0},
 									{-1, 0, 0, 0, 0, -1, 0, -3},	{-2, 0, -1, 0, 0, -2, -5, -5},
 									{-4, -3, -3, -3, -1, -5, -15, -10}, {-6, -5, -5, -5, -3, -6, -20, -10}};
 	level = std::clamp(level, 0, 5);
 	RetailRadiationPenalty out = {};
-	for(int i = 0; i < 6; i++)
+	for(int i = 0; i < 7; i++)
 		out.special[i] = table[level][i];
-	out.special[6] = 0;
 	out.heal_rate = table[level][7];
 	return out;
 }

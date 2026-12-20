@@ -147,6 +147,13 @@ struct RetailCritFailTraits {
 	bool doubled = false, can_crit_fail = true;
 };
 RetailCritFailTraits retailCritFailTraits(const SoldierRPG &);
+// Medic skill roll (First Aid / Doctor / Repair on a unit: 0x57a071 / 0x57aaa3 -> 0x60fd60 ->
+// 0x60fdf0) with the medic's Critical Chance (derived slot 6, stats+0x71) as crit_mod and the
+// medic's crit-fail traits. Retail bug S2: 0x60fdf0 builds the result byte from an
+// uninitialised stack byte ([esp+0x18]) and only ORs the success / critical bits in, so the
+// critical bit read by the heal code (0x57a166, 0x57a2b9, 0x57ab2b, 0x57abae, 0x57aeae) was in
+// practice always set; fixed: `critical` is the roll's real critical result.
+RetailRoll retailMedicRoll(const SoldierRPG &medic, int skill, int d100_a, int d100_b);
 
 // Retail trap setting (BOS.exe 0x5cf330): roll Traps - Difficulty; the trap keeps the margin as
 // its "Skill Roll" (100 with Demolition Expert), which raises its disarm difficulty for others.
@@ -190,13 +197,14 @@ inline int retailGlowingAuraRads(int rad_resist) {
 	return int(amount * float(100 - resist) / 100.0f);
 }
 inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
-// Disarm XP (0x5d0c22..0x5d0c6e): clamp(D, 15, 150) only when the disarm succeeded, D exceeds
-// the trap's own Difficulty (Skill Roll > 0 and not the setter's side) and the trap item's
-// "xpflag" (item+0x189, ESH bool, default false) is set. Every retail XP site reads xpflag the
-// same way (XP if set, then set it); the trap code never sets it on a skip and no retail map
-// or entity stores it, so map traps give no disarm XP (retail quirk, kept).
-inline int retailDisarmXP(bool disarmed, int d, int difficulty, bool xpflag) {
-	return disarmed && d > difficulty && xpflag ? retailSkillXP(d) : 0;
+// Disarm XP (0x5d0c22..0x5d0c6e): clamp(D, 15, 150) only when the disarm succeeded and D
+// exceeds the trap's own Difficulty (Skill Roll > 0 and not the setter's side).
+// Retail bug S10: retail also required the trap item's "xpflag" (item+0x189, ESH bool, default
+// false) to be set, which no trap, entity or map ever sets, so disarming never gave XP. The
+// flag's evident meaning is "XP already given" (the item Repair site 0x5c2730 gives XP while it
+// is clear, then sets it); fixed: XP unless `xp_given`.
+inline int retailDisarmXP(bool disarmed, int d, int difficulty, bool xp_given) {
+	return disarmed && d > difficulty && !xp_given ? retailSkillXP(d) : 0;
 }
 // Retail trap detection (BOS.exe 0x5ce341..0x5ce3e9, run for every unit near a hidden trap):
 // range = PE + min(0, Traps - Difficulty - Skill Roll) / 5 (C truncation), not below 0, in

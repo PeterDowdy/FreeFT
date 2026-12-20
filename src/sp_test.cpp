@@ -12,6 +12,7 @@
 #include "game/brain.h"
 #include "game/base.h"
 #include "game/character.h"
+#include "game/character_rules.h"
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
 #include "game/retail_media.h"
@@ -511,6 +512,119 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 				  "world delta: the repaired ground item is restored (repaired, xpflag)");
 		}
 		rpg.skills[int(SkillId::repair)] = old_repair;
+	}
+
+	// Retail bug S9 (fixed): lockpick XP for the first success on an object only (retail gave
+	// none for the first pick, then XP for every pick and relock)
+	{
+		Container *box = nullptr;
+		for(int n = 0; n < world.entityCount() && !box; n++)
+			box = world.refEntity<Container>(n);
+		if(box) {
+			int old_lockpick = rpg.skills[int(SkillId::lockpick)];
+			rpg.skills[int(SkillId::lockpick)] = 95;
+			auto pick = [&](bool want_locked) {
+				for(int n = 0; n < 40 && box->isLocked() != want_locked; n++) {
+					rpg.ap = 100.0f;
+					sp.useLockpick(actor, box);
+				}
+			};
+			box->setLocked(true);
+			box->setLockDifficulty(0);
+			int xp0 = rpg.xp;
+			pick(false);
+			int xp1 = rpg.xp;
+			pick(true);
+			pick(false);
+			int xp2 = rpg.xp;
+			check(!box->isLocked() && xp1 > xp0 && xp2 == xp1,
+				  stdFormat("bugfix S9: first unlock gives XP (+%d), relock and unlock again none (+%d)",
+							xp1 - xp0, xp2 - xp1)
+					  .c_str());
+			rpg.skills[int(SkillId::lockpick)] = old_lockpick;
+		} else
+			printf("  (no container here; S9 check skipped)\n");
+	}
+
+	// Retail bug S11 (fixed): a successful steal from another unit gives 15 XP (retail: none;
+	// the 15 XP went to a take that failed)
+	{
+		Actor *victim = nullptr;
+		for(int n = 0; n < world.entityCount() && !victim; n++)
+			if(auto *a = world.refEntity<Actor>(n); a && a != actor && !a->isDead() &&
+			   !a->isDying() && a->inventory().size() > 0 && !sp.soldierRPGForEntity(a->ref()))
+				victim = a;
+		if(victim) {
+			int old_steal = rpg.skills[int(SkillId::steal)];
+			rpg.skills[int(SkillId::steal)] = 300;
+			// a seed whose roll (rand15 % 100) is not one of the 95 % cap's misses (96..99)
+			unsigned seed = 1;
+			while(std::srand(seed), (std::rand() & 0x7fff) % 100 > 95)
+				seed++;
+			std::srand(seed);
+			rpg.ap = 100.0f;
+			int xp0 = rpg.xp, items0 = victim->inventory().size();
+			bool caught = false;
+			sp.stealItem(actor, victim, 0, 1, false, caught);
+			int got = rpg.xp - xp0;
+			check(!caught && got == 15,
+				  stdFormat("bugfix S11: a successful steal gives 15 XP (got %d, caught %d, items %d -> %d)",
+							got, int(caught), items0, victim->inventory().size())
+					  .c_str());
+			xp0 = rpg.xp;
+			std::srand(seed);
+			rpg.ap = 100.0f;
+			sp.stealItem(actor, victim, 999, 1, false, caught); // stack no longer there
+			check(rpg.xp == xp0, "bugfix S11: a take that cannot happen gives no XP");
+			rpg.skills[int(SkillId::steal)] = old_steal;
+		} else
+			printf("  (no NPC with items here; S11 check skipped)\n");
+	}
+
+	// Retail bugs S2 / S3 (fixed): the Doctor's full heal needs a real critical roll, and it
+	// leaves an empty bandage counter at 0 (retail: -1, an extra First Aid use)
+	if(Item bag = item("doctors_bag", ProtoId::other); !bag.isDummy()) {
+		Item prev_hand = inv.handItem(1);
+		inv.add(bag, 1);
+		if(!inv.handEmpty(1))
+			inv.unequipHand(1);
+		inv.equipHand(inv.find(bag), 1, 1);
+		int old_doctor = rpg.skills[int(SkillId::doctor)];
+		actor->clearInjuries();
+		rpg.unconscious = false;
+		auto doctor = [&](int skill) {
+			rpg.skills[int(SkillId::doctor)] = skill;
+			rpg.bandages = 0;
+			rpg.ap = 100.0f;
+			if(inv.handEmpty(1) || inv.handItem(1).usesLeft() <= 1) {
+				inv.add(bag, 1);
+				inv.unequipHand(1);
+				inv.equipHand(inv.find(bag), 1, 1);
+			}
+			actor->setHitPoints(1);
+			return sp.useMedicalSkill(actor, actor, int(SkillId::doctor));
+		};
+		// Doctor 300: a critical (margin / 10 >= 20) comes within a few tries
+		int full = 0, below_zero = 0;
+		for(int n = 0; n < 40 && full < 2; n++) {
+			string msg = doctor(300);
+			full += msg.find("fully healed") != string::npos;
+			below_zero += rpg.bandages < 0;
+		}
+		check(full > 0 && below_zero == 0,
+			  "bugfix S3: Doctor full heals leave the bandage counter at 0, not -1");
+		// Doctor 40: mostly not critical, so partial heals (retail: every success healed fully)
+		int partial = 0;
+		for(int n = 0; n < 40 && !partial; n++)
+			partial += doctor(40).find("healed for") != string::npos;
+		check(partial > 0, "bugfix S2: a non-critical Doctor success heals part, not all");
+		rpg.skills[int(SkillId::doctor)] = old_doctor;
+		// the hand as it was (the later checks use it)
+		inv.unequipHand(1);
+		while(inv.find(bag) != -1)
+			inv.remove(inv.find(bag), inv[inv.find(bag)].count);
+		if(int id = prev_hand.isDummy() ? -1 : inv.find(prev_hand); id != -1)
+			inv.equipHand(id, 1, 1);
 	}
 	return failures;
 }
@@ -1290,6 +1404,22 @@ int testRetailItems(const string &map_name) {
 				  stdFormat("Metal Armour's Sneak %d: 10 %% -> %d %% worn, 10 %% off (no clamp)",
 							proto.effect("sneak"), worn)
 					  .c_str());
+		}
+		// Retail bug S8 (fixed): the Tesla Armour's rad resistance is only in its
+		// Perks.radResistance field (20); Power Armour keeps its 30 (both fields 30)
+		for(auto [id, want] : {std::pair<const char *, int>{"tesla_armour", 20}, {"power_armour", 30}}) {
+			ProtoIndex index = findProto(id, ProtoId::armour);
+			if(!index.isValid())
+				continue;
+			auto &proto = static_cast<const ArmourProto &>(getProto(index));
+			syncEquipmentEffects(rpg, nullptr, host);
+			int base = retailDerivedStats(rpg).rad_resist;
+			syncEquipmentEffects(rpg, &proto, host);
+			int worn = retailDerivedStats(rpg).rad_resist;
+			syncEquipmentEffects(rpg, nullptr, host);
+			check(worn - base == want, stdFormat("bugfix S8: %s gives +%d %% rad resistance (want %d)",
+												 id, worn - base, want)
+										   .c_str());
 		}
 		// A perk's flat bonus goes past 300 (Gambler +20 on 295 %)
 		rpg.level = max(rpg.level, 30);

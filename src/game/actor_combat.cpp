@@ -168,7 +168,8 @@ bool Actor::retailNpcLuck(int &luck) const {
 	if(sscanf(m_retail_skills.c_str(), "%d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4],
 			  &v[5], &v[6]) != 7)
 		return false;
-	luck = v[6];
+	// Radiation LK penalty (0x8a9110 column 7; retail bug S6: never applied in retail)
+	luck = max(1, v[6] + retailRadiationPenalty(retailRadiationLevel(m_radiation)).special[6]);
 	return true;
 }
 
@@ -392,17 +393,39 @@ int Actor::naturalHealInjuries(int bits, double t, bool cancerous_growth, int he
 				double(intelligence) * 0.01 > double(u);
 	if(!heal)
 		return bits;
-	if(!cancerous_growth)
-		t = 1.0;
+	// Retail bug S5: retail looped while t > 0 with t -= 1, so a step with t just above 1
+	// healed two slots; fixed: one slot per whole heal step, trunc(t + 0.5) like the bandage
+	// counter of the same heal (0x57c770), always 1 without Cancerous Growth.
+	int count = cancerous_growth ? int(t + 0.5) : 1;
 	// Slot order 3, 4, 5, 7, 8 (1, 2 and 6 are already clear)
 	static const int order[] = {injury_blinded, injury_right_arm, injury_left_arm, injury_left_leg,
 								injury_right_leg};
 	for(int bit : order)
-		if((bits & bit) && t > 0.0) {
+		if((bits & bit) && count > 0) {
 			bits &= ~bit;
-			t -= 1.0;
+			count--;
 		}
 	return bits;
+}
+
+int Actor::injurySlotBit(int slot) {
+	static const int bits[9] = {0,
+								injury_winded,
+								injury_concussed,
+								injury_blinded,
+								injury_right_arm,
+								injury_left_arm,
+								injury_winded2,
+								injury_left_leg,
+								injury_right_leg};
+	return slot >= 1 && slot <= 8 ? bits[slot] : 0;
+}
+
+int Actor::firstInjurySlot(int bits) {
+	for(int slot = 1; slot <= 8; slot++)
+		if(bits & injurySlotBit(slot))
+			return slot;
+	return 0;
 }
 
 void Actor::naturalHealInjuries(int intelligence, int heal_rate, bool cancerous_growth, double t) {

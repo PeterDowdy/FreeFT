@@ -127,6 +127,11 @@ namespace retail {
 	inline int naturalHealBandages(int bandages, double t) {
 		return bandages > 0 ? std::max(0, bandages - int(t + 0.5)) : 0;
 	}
+	// Night Person by day: PE / IN 2 below the night value (+1 -> -1), within the SPECIAL clamp
+	// [1, racial max + 2] (retail bug S14: retail added the +-1 after the clamp; fixed)
+	inline int nightPersonDayValue(int night_value, int racial_max) {
+		return std::clamp(night_value - 2, 1, racial_max + 2);
+	}
 	// Recruit tier (bunker_roster min_rank_idx 0..5) -> required rank index
 	int recruitTierRankIndex(int tier);
 	// Reputation title (exe @0x4a8f6c, lookup 0x2300b0)
