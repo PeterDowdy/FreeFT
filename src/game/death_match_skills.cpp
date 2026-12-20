@@ -659,9 +659,10 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 	PCIndex tidx = findPC(thief_ref);
 	Actor *thief = m_world.refEntity<Actor>(thief_ref);
 	Actor *victim = m_world.refEntity<Actor>(victim_ref);
-	// 0x55998c: the thief alive (0x55999f climbing: after the AP, below); a living victim
+	// 0x55998c: the thief alive and not climbing (0x55999f; retail bug I2: retail refused the
+	// climber after the steal AP were paid; fixed: before); a living victim
 	if(tidx.client_id != client_id || !thief || !victim || thief == victim || thief->isDead() ||
-	   thief->isDying() || victim->isDead() || victim->isDying())
+	   thief->isDying() || thief->isClimbing() || victim->isDead() || victim->isDying())
 		return "";
 	const SoldierRPG *trpg = thief->combatSheet();
 	if(!trpg)
@@ -684,9 +685,6 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 		return "";
 	// 0x5753c5: the "steal" AP, paid for every move
 	if(!chargeMpSkillAP(client_id, *thief, int(SkillId::steal)))
-		return "";
-	// fin27: 0x559920 refuses a climbing thief (0x378) after the AP were paid
-	if(thief->isClimbing())
 		return "";
 	Item item = stale ? Item() : src[inv_idx].item;
 	count = stale ? 0 : clamp(count, 1, src[inv_idx].count);

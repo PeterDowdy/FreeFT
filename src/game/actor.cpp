@@ -1058,12 +1058,26 @@ bool Actor::useStimpakOn(Actor &patient) {
 	// Backpack entries, then both hands (vfunc 0x54c); the first highest value wins
 	int best_entry = -1, best_hand = -1;
 	float best_value = 0.0f;
+	// Retail bug I3: 0x5c5210 scored only the instant hitPoints roll, so the super stimpak (its
+	// heal is the first timed stage's +75 HP) scored 0 and was never used; fixed: an item
+	// without an instant hitPoints roll is scored (and heals) by its first stage's hitPoints
+	auto heal_range = [](const OtherItemProto &proto) -> Pair<int> {
+		if(proto.instant_attrib == "hitPoints")
+			return {proto.instant_min, proto.instant_max};
+		for(auto &stage : proto.stages)
+			if(stage.enabled) {
+				for(auto &[name, delta] : stage.status)
+					if(name == "hitPoints" && delta > 0)
+						return {delta, delta};
+				break;
+			}
+		return {0, 0};
+	};
 	auto value = [&](const Item &item) {
 		if(item.isDummy() || item.type() != ItemType::other)
 			return 0.0f;
-		const auto &proto = static_cast<const OtherItemProto &>(item.proto());
-		return aiHealItemValue(proto.instant_attrib == "hitPoints", proto.instant_min,
-							   proto.instant_max, patient.m_hit_points, max_hp);
+		auto [lo, hi] = heal_range(static_cast<const OtherItemProto &>(item.proto()));
+		return aiHealItemValue(hi > 0, lo, hi, patient.m_hit_points, max_hp);
 	};
 	for(int n = 0; n < m_inventory.size(); n++)
 		if(float v = value(m_inventory[n].item); v > best_value) {
@@ -1079,9 +1093,8 @@ bool Actor::useStimpakOn(Actor &patient) {
 	if(best_entry == -1 && best_hand == -1)
 		return false;
 	const Item &item = best_hand != -1 ? m_inventory.handItem(best_hand) : m_inventory[best_entry].item;
-	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
-	int heal = proto.instant_min + min(proto.instant_max - proto.instant_min,
-									   int(random() * float(proto.instant_max - proto.instant_min + 1)));
+	auto [heal_min, heal_max] = heal_range(static_cast<const OtherItemProto &>(item.proto()));
+	int heal = heal_min + min(heal_max - heal_min, int(random() * float(heal_max - heal_min + 1)));
 	if(best_hand != -1)
 		m_inventory.consumeHand(best_hand, 1);
 	else

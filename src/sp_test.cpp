@@ -602,6 +602,71 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 	return failures;
 }
 
+// Retail bugfix line, bfw: I3 (AI uses the super stimpak), I5 (pulse rifle ST 3), M1 (a
+// mission counts once), M2 (mission01's death text key)
+static int testBugfixBfwItemsCampaign(World &world, SinglePlayerMode &sp, Actor *actor) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-60s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	// I3: the AI heal pick scores the super stimpak by its first stage (+75 HP) and uses it
+	ProtoIndex super_idx = findProto("super_stimpak", ProtoId::other);
+	if(super_idx.isValid() && actor->maxHitPoints() > 1) {
+		Item super_stim(super_idx);
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		for(auto id : {"ultra_stimpak", "trauma_kit", "healing_powder", "stimpak"}) {
+			ProtoIndex other = findProto(id, ProtoId::other);
+			for(int n; other.isValid() && (n = inv.find(Item(other))) != -1;)
+				inv.remove(n, inv[n].count);
+		}
+		actor->giveItem(super_stim, 1);
+		int old_hp = actor->hitPoints();
+		actor->setHitPoints(1);
+		int before = inv.find(super_stim) == -1 ? 0 : inv[inv.find(super_stim)].count;
+		bool used = actor->useStimpakFromInventory();
+		int after = inv.find(super_stim) == -1 ? 0 : inv[inv.find(super_stim)].count;
+		check(used && after == before - 1 &&
+				  actor->hitPoints() == min(actor->maxHitPoints(), 1 + 75),
+			  format("AI uses the super stimpak: +75 HP (HP %, bug I3 fixed)", actor->hitPoints()));
+		actor->setHitPoints(old_hp);
+	} else
+		check(false, "super_stimpak proto and a unit with HP");
+
+	// I5: the prototype pulse rifle needs ST 3, as its description says
+	ProtoIndex pulse = findProto("yk42b_pulse_rifle", ProtoId::weapon);
+	check(pulse.isValid() && Weapon(Item(pulse)).proto().min_str == 3,
+		  "prototype pulse rifle needs ST 3 (bug I5 fixed)");
+
+	// M1: two Mission Complete actions for one mission credit the player character once
+	auto &state = SinglePlayerMode::campaignState();
+	vector<Pair<string, int>> counts;
+	for(auto &name : state.squad_roster)
+		if(auto it = state.soldiers.find(name); it != state.soldiers.end() && it->second.esh_rank < 0)
+			counts.emplace_back(name, it->second.missions_completed);
+	TriggerOp op;
+	op.name = "Mission Complete";
+	op.p1 = "MISSION_NAME_BFW_TEST";
+	for(int n = 0; n < 3; n++)
+		sp.triggerVM().runAction(op, world, sp);
+	bool once = !counts.empty();
+	for(auto &[name, count] : counts)
+		once &= state.soldiers[name].missions_completed == count + 1;
+	check(once, "a mission completed twice counts once (bug M1 fixed)");
+
+	// M2: mission01's Set Death Text M01_FAILUREA1 shows M01_FAILUREA
+	string old_key = sp.triggerVM().failureTextKey();
+	TriggerOp death;
+	death.name = "Set Death Text";
+	death.p1 = "M01_FAILUREA1";
+	sp.triggerVM().runAction(death, world, sp);
+	check(sp.triggerVM().failureTextKey() == "M01_FAILUREA",
+		  "mission01 death text uses M01_FAILUREA (bug M2 fixed)");
+	death.p1 = old_key;
+	sp.triggerVM().runAction(death, world, sp);
+	return failures;
+}
+
 // ai16: empty Hand2 kicks (0x5581a0), attack check flags in one place (0x610d20)
 static int testAi16KickAndFlags(World &world, Actor *actor, SinglePlayerMode &sp) {
 	int failures = 0;
@@ -1273,6 +1338,8 @@ int testRetailItems(const string &map_name) {
 
 	failures += testRetailHandsAndInstances(world, *sp, actor, rpg);
 	failures += testRetailUseChecks(world, actor, rpg);
+	actor = world.refEntity<Actor>(ref);
+	failures += testBugfixBfwItemsCampaign(world, *sp, actor);
 	actor = world.refEntity<Actor>(ref);
 	failures += testAi15AttackCheck(world, actor, rpg);
 	actor = world.refEntity<Actor>(ref);
@@ -3966,6 +4033,21 @@ int testFin26Commands(World &world, SinglePlayerMode &sp, EntityRef ref, EntityR
 			dropped = taken && count2 == count - 1 && actor->isClimbing() &&
 					  !actor->hasPendingOrders();
 		}
+		// Retail bug I2 (fixed): a steal while climbing is refused before the steal AP are
+		// charged (retail paid them, then refused)
+		bool steal_kept_ap = true;
+		if(Actor *victim = other ? world.refEntity<Actor>(other) : nullptr; victim) {
+			CombatMode old_cm = SinglePlayerMode::campaignState().combat_mode;
+			SinglePlayerMode::campaignState().combat_mode = CombatMode::ctb;
+			float old_ap = rpg->ap;
+			rpg->ap = 20.0f;
+			bool caught = false;
+			sp.stealItem(actor, victim, 0, 1, false, caught);
+			steal_kept_ap = rpg->ap == 20.0f && !caught && actor->isClimbing();
+			rpg->ap = old_ap;
+			SinglePlayerMode::campaignState().combat_mode = old_cm;
+		}
+		check(steal_kept_ap, "steal while climbing: refused, no AP spent (bug I2 fixed)");
 		bool still = actor->currentOrder() == OrderTypeId::move && actor->isClimbing();
 		settle();
 		check(!use_taken && still && distance(actor->pos(), float3(link.top)) < 2.5f,

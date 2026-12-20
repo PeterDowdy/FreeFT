@@ -2376,11 +2376,11 @@ static void testWorld7WorldMapAndVehicles() {
 	CHECK(retailSpecialRoll(specials, 5, 1.0f, true) == 3);		 // Explorer: 6 > 5
 	CHECK(retailSpecialRoll(specials, 6, 1.0f, true) == -1);
 	CHECK(retailSpecialRoll({}, 0, 1.0f, true) == -1);
-	// Landscape pick (0x6bab20): r == 0 picks index 0 whatever the weights (quirk)
+	// Landscape pick (0x6bab20; retail bug W3 fixed): first running sum > r, only listed ones
 	vector<Pair<int>> lands = {{4, 10}, {7, 30}};
-	CHECK(retailLandscapePick(lands, 42, 0) == 0);
-	CHECK(retailLandscapePick(lands, 42, 5) == 4);
-	CHECK(retailLandscapePick(lands, 42, 10) == 4);
+	CHECK(retailLandscapePick(lands, 42, 0) == 4);
+	CHECK(retailLandscapePick(lands, 42, 9) == 4);
+	CHECK(retailLandscapePick(lands, 42, 10) == 7);
 	CHECK(retailLandscapePick(lands, 42, 11) == 7);
 	// Forces: r = rand15 % sumW, first running sum > r
 	vector<Pair<int>> forces = {{0, 50}, {9, 50}};
@@ -2911,12 +2911,13 @@ static void testRules9BinaryAnswers() {
 	CHECK_NEAR(retailRabidKillAP(1), 2.0f + 1.0f / 3.0f, 1e-5f);
 	CHECK(retailRabidKillAP(30) == 10.0f);
 	// Force members 0x6ade4d (bin4: Radscorp01_Easy L = 3)
-	CHECK(retailForceMemberLevel(3, 1) == 5);
+	// (retail bugs W1 / W2 fixed: signed clamp(P - L, -3, 6); count min..max)
+	CHECK(retailForceMemberLevel(3, 1) == 1);
 	CHECK(retailForceMemberLevel(3, 3) == 3);
 	CHECK(retailForceMemberLevel(3, 12) == 9);
-	CHECK(retailForceMemberLevel(10, 1) == 16); // never below L (abs before the clamp)
+	CHECK(retailForceMemberLevel(10, 1) == 7); // down to L - 3
 	CHECK(retailForceMemberCount(2, 4, 0) == 2);
-	CHECK(retailForceMemberCount(2, 4, 32767) == 3); // max only when min == max
+	CHECK(retailForceMemberCount(2, 4, 32767) == 4); // max reachable
 	CHECK(retailForceMemberCount(4, 4, 32767) == 4);
 	{
 		using namespace game::retail;
@@ -2925,7 +2926,7 @@ static void testRules9BinaryAnswers() {
 		if(scorps)
 			for(int seed = 0; seed < 40; seed++)
 				for(auto &u : rollForceUnits(*scorps, seed, 1)) {
-					CHECK(u.level == max(1, u.member->level + min(std::abs(u.member->level - 1), 6)));
+					CHECK(u.level == max(1, u.member->level + clamp(1 - u.member->level, -3, 6)));
 					CHECK(u.member->endurance > 0);
 				}
 	}
@@ -2946,7 +2947,7 @@ static void testRules9BinaryAnswers() {
 	CHECK(d2.day == 31 && d2.month == 12 && d2.year == 2197);
 	RetailDate d3 = retailDate(365 * 4);
 	CHECK(d3.day == 1 && d3.month == 1 && d3.year == 2201);
-	CHECK(retailMonthImageIndex(1) == 1 && retailMonthImageIndex(12) == 11); // December: NOV
+	CHECK(retailMonthImageIndex(1) == 1 && retailMonthImageIndex(12) == 12); // bug W4 fixed: DEC
 	CHECK(retailDateText(0) == "Jan 1 2197");
 	CampaignState fresh;
 	CHECK(fresh.campaign_days == 1 && fresh.campaign_hours == retail_start_hour &&
@@ -5249,12 +5250,12 @@ static void testBlk3SaveListPictures() {
 		CHECK(std::abs(alive.g - (0.25f + 0.75f * 248 / 255.0f)) < 0.01f);
 		CHECK(std::abs(alive.b - 0.25f) < 0.01f);
 		CHECK(std::abs(dead.r - 0.4f) < 0.01f && dead.r == dead.g && dead.g == dead.b);
-		// No stored HP (older saves): alive; world-map saves: grey (retail stores garbage HP)
+		// No stored HP (older saves): alive; world-map saves follow the HP (bug W5 fixed)
 		SaveHeader old_h;
 		old_h.faces = {"a"};
 		CHECK(saveFaceTint(old_h, 0).g > 0.9f);
 		h.on_world_map = true;
-		CHECK(std::abs(saveFaceTint(h, 0).g - 0.4f) < 0.01f);
+		CHECK(saveFaceTint(h, 0).g > 0.9f && std::abs(saveFaceTint(h, 1).g - 0.4f) < 0.01f);
 	}
 
 	// Header round trip with the face pictures and HP; old headers without them still parse
@@ -6968,6 +6969,42 @@ static void testMp30IndividualTurnGroups() {
 	printf("  PASS\n");
 }
 
+// Retail bugfix line, bfw: items (I3 value, I6) and world map (W1..W5)
+static void testBugfixBfwItemsWorldMap() {
+	printf("testBugfixBfwItemsWorldMap\n");
+	// I3: a timed-stage heal (super stimpak +75) passed as the roll scores like an instant one
+	CHECK(std::abs(aiHealItemValue(true, 75, 75, 10, 100) - 0.85f) < 1e-5f);
+	// I6: the DU ammo shows the locale's "Depleted Uranium"
+	CHECK(game::retailAmmoVariant("50_du") &&
+		  string(game::retailAmmoVariant("50_du")) == "Depleted Uranium");
+	// W1: L + clamp(P - L, -3, 6), at least 1
+	CHECK(retailForceMemberLevel(10, 8) == 8 && retailForceMemberLevel(10, 2) == 7);
+	CHECK(retailForceMemberLevel(10, 13) == 13 && retailForceMemberLevel(10, 30) == 16);
+	CHECK(retailForceMemberLevel(2, 1) == 1);
+	// W2: every count of min..max is reached, evenly
+	int seen[5] = {};
+	for(int r = 0; r < 32768; r++)
+		seen[retailForceMemberCount(2, 4, r)]++;
+	CHECK(seen[2] > 10000 && seen[3] > 10000 && seen[4] > 10000);
+	CHECK(retailForceMemberCount(0, 0, 32767) == 0);
+	// W3: a zero-weight landscape is never picked; an all-zero list picks none
+	vector<Pair<int>> lands = {{0, 0}, {5, 3}, {9, 0}, {6, 1}};
+	for(int r = 0; r < 64; r++) {
+		int li = retailLandscapePick(lands, 42, r);
+		CHECK(li == (r % 4 < 3 ? 5 : 6));
+	}
+	CHECK(retailLandscapePick(vector<Pair<int>>{{3, 0}}, 42, 0) == -1);
+	// W4: December shows months/12 (DEC); every month its own picture
+	for(int m = 1; m <= 12; m++)
+		CHECK(retailMonthImageIndex(m) == m);
+	// W5: a world-map save's faces follow the stored HP
+	SaveHeader h;
+	h.on_world_map = true;
+	h.faces = {"a", "b"};
+	h.face_hp = {20.0f, 0.0f};
+	CHECK(saveFaceTint(h, 0).g > 0.9f && saveFaceTint(h, 1).g < 0.5f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7088,6 +7125,7 @@ int main() {
 	testFin28CommandedTargetOverwatch();
 	testMp29SentryOverwatchMp();
 	testMp30IndividualTurnGroups();
+	testBugfixBfwItemsWorldMap();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

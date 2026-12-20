@@ -88,14 +88,14 @@ int retailLandscapePick(const vector<Pair<int>> &weights, int count, int rand15)
 	int sum = 0;
 	for(auto &[idx, w] : weights)
 		sum += w;
-	int r = (sum & 0xffff) ? rand15 % (sum & 0xffff) : 0;
-	if(r == 0)
-		return 0;
+	if((sum & 0xffff) == 0)
+		return -1;
+	int r = rand15 % (sum & 0xffff);
 	int acc = 0;
 	for(auto &[idx, w] : weights)
-		if((acc += w) >= r)
+		if((acc += w) > r)
 			return idx;
-	return 0;
+	return -1;
 }
 
 const RetailWorldData &RetailWorldData::instance() {
