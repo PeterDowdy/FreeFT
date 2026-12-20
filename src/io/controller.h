@@ -178,7 +178,8 @@ class Controller {
 	// Length of the path the actor would walk to `target` (straight line if no path is found);
 	// retail charges move AP per tile walked (catalogue §3 / combat4).
 	// found (optional): false when no path leads there (the length is then the straight line)
-	float walkDistance(const game::Actor *actor, const float3 &target, bool *found = nullptr) const;
+	float walkDistance(const game::Actor *actor, const float3 &target, bool *found = nullptr,
+					   float *climb = nullptr) const;
 	// fin22: Alt-click move reserve (0x546100 -> item vfunc 0x698): the AP of the unit's active
 	// weapon mode, as the attack click prices it (mode button, aimed-shot surcharge)
 	float moveReserveAP(const game::Actor *actor) const;
@@ -312,7 +313,7 @@ class Controller {
 	std::deque<pair<string, string>> m_dialogue_history;
 	std::map<string, string> m_locale_strings;
 	mutable int3 m_walk_cache_from = int3(-1), m_walk_cache_to = int3(-1);
-	mutable float m_walk_cache_len = 0.0f;
+	mutable float m_walk_cache_len = 0.0f, m_walk_cache_climb = 0.0f;
 	mutable bool m_walk_cache_found = false;
 
 	HubModal m_hub_modal = HubModal::none;

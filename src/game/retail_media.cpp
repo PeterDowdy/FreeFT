@@ -474,8 +474,11 @@ string retailBattleTrack(Str map_name, CSpan<string> foe_protos) {
 		if(race >= 0 && race < (int)arraySize(s_race_battle_weights))
 			weights[s_race_battle_weights[race].track] += s_race_battle_weights[race].weight;
 	}
+	// Retail bug U8: 0x4f4ab0 took the best of tracks 1..8 (starting at 7), so track 0
+	// (MX_BA_RAI, the raiders' family) never played; fixed: tracks 0..8 compete, GEN still
+	// wins ties and fights without foes
 	int best = 7;
-	for(int i = 1; i < 9; i++)
+	for(int i = 0; i < 9; i++)
 		if(weights[i] > weights[best])
 			best = i;
 	return s_battle_tracks[best];

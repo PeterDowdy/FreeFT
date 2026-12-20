@@ -78,9 +78,9 @@ struct EnvMusicScheduler {
 // "robot_behemoth", "male:metal_armour", ...); -1 if unknown
 int retailRaceIndex(Str actor_proto);
 // Battle track stem (MX_BA_*) chosen like BOS.exe 0x476dc0 / 0x4f4ab0: every foe adds its
-// race's weight (table at 0x8a82a0) to one of the 9 tracks; the heaviest of tracks 1..8 wins,
-// GEN on ties and without foes (track 0, RAI, is never picked by the retail loop);
-// mission26 always plays FIN.
+// race's weight (table at 0x8a82a0) to one of the 9 tracks; the heaviest track wins, GEN on
+// ties and without foes; mission26 always plays FIN. Retail bug U8 (the retail loop started at
+// track 1, so track 0, RAI, never played) is fixed: all 9 tracks compete.
 string retailBattleTrack(Str map_name, CSpan<string> foe_protos);
 
 // ---- Speech nodes & voice-over -----------------------------------------------------------

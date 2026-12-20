@@ -760,13 +760,16 @@ RetailRadiationPenalty retailRadiationPenalty(int level) {
 // --- ai15 ----------------------------------------------------------------------------------
 
 const char *retailAttackFlagKey(int flags) {
-	// 0x624d37..0x62504d: tested from bit 0 up, the first set one wins
+	// 0x624d37..0x62504d: tested from bit 0 up, the first set one wins.
+	// Retail bug U2: retail asked for "CombatBadWeapon" / "CombatBadStats" / "CombatTooInjured" /
+	// "CombatTooClose", which combat.txt does not have; fixed: the CombatFail* keys combat.txt
+	// defines for them.
 	static const char *const keys[] = {"CombatFailIsBlocked", "CombatFailIsDead",
-									   "CombatBadWeapon",	 "CombatFailBadAmmo",
+									   "CombatFailBadWeapon",	 "CombatFailBadAmmo",
 									   "CombatFailBadRange",	 "CombatFailBadTarget",
 									   "CombatFailBadSequence", "CombatFailBadAP",
-									   "CombatBadStats",		 "CombatTooInjured",
-									   "CombatTooClose"};
+									   "CombatFailBadStats",	 "CombatFailTooInjured",
+									   "CombatFailTooClose"};
 	for(int bit = 0; bit < 11; bit++)
 		if(flags & (1 << bit))
 			return keys[bit];

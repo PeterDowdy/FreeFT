@@ -455,7 +455,7 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 		rpg.ap = 100.0f;
 		string msg = sp.repairItem(actor, inv.handItem(0));
 		check(msg.find("does not need") != string::npos, "repairing a sound weapon: doesn't need");
-		// xpflag (item byte +0x189): 15 XP the first time only; <amount> is the XP given
+		// xpflag (item byte +0x189): 15 XP the first time only; <amount> is the repair amount (15) every time (U3)
 		check(inv.handItem(0).xpFlag(), "the repaired weapon has its xpflag set");
 		check(actor->breakEquippedWeapon() && inv.weapon().isBroken() && inv.weapon().xpFlag(),
 			  "breaking it again keeps the xpflag");
@@ -466,8 +466,9 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 			msg = sp.repairItem(actor, inv.handItem(0));
 		}
 		check(!inv.weapon().isBroken() && rpg.xp == xp_before &&
-				  msg.find(" 0 ") != string::npos,
-			  (string("second repair of the item: no XP, \"repaired for 0 points\" (") + msg + ")")
+				  msg.find(" 15 ") != string::npos,
+			  (string("second repair of the item: no XP, \"repaired for 15 points\" (retail bug U3 "
+					  "fixed; retail said 0) (") + msg + ")")
 				  .c_str());
 		// An item on the ground (an ItemEntity): repaired where it lies, XP once
 		Item ground_item = inv.handItem(0);
@@ -700,7 +701,7 @@ static int testAi15AttackCheck(World &world, Actor *actor, SoldierRPG &rpg) {
 		inv.equipHand(inv.find(stim), 0, 1);
 		inv.setActiveHand(0);
 		check(actor->retailAttackFlags(none, *target) & attack_bad_weapon,
-			  "stimpak in the active hand: attack flag 0x04 (CombatBadWeapon)");
+			  "stimpak in the active hand: attack flag 0x04 (CombatFailBadWeapon)");
 		world.sendOrder(new AttackOrder(Maybe<AttackMode>(), target->ref()), ref);
 		for(int i = 0; i < 5; i++)
 			world.simulate(1.0 / 60.0);

@@ -315,6 +315,12 @@ for tag, op, path in pool:
     skills = [ai.get(44 + k, 0) for k in range(18)]
     tag_bytes = b"".join(struct.pack("<i", ai.get(62 + k, 0)) for k in range(5))
     tags = [k for k in range(18) if tag_bytes[k]]
+    # Retail bug U7: Jax (recruits/hm05.ent) carries Babs's tags (Small Guns / Melee / Steal,
+    # the same as go01.ent's), while his description says "He's good with small guns,
+    # big guns and energy weapons." and every other recruit's tags match its text. Fixed: the
+    # description's Small Guns / Big Guns / Energy Weapons.
+    if path.lower().endswith("recruits/hm05.ent"):
+        tags = [0, 1, 2]
     sprite = d.get("Sprite", "").split("/")[-1].rsplit(".", 1)[0]
     disp = d.get("Display Name", "")
     name = chars.get(("name_" + disp).lower(), disp)

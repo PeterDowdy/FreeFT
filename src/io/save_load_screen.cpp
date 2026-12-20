@@ -251,6 +251,11 @@ void SaveLoadScreen::openPopup(Popup::Kind kind, string title, string text,
 	m_popup.title = std::move(title);
 	m_popup.text = std::move(text);
 	m_popup.edit_text.clear();
+	// Retail bug U6: typing went nowhere until the Description field was clicked (and retail
+	// ignored the first OK after typing); fixed: the field has the focus with its text selected
+	// when it opens, as after that click, so the first key replaces the text and OK / Enter
+	// accept at once (as the other retail edit wells, e.g. the MP password, already do)
+	m_popup.edit_focused = m_popup.edit_select_all = kind == Popup::edit;
 	m_popup.on_ok = std::move(on_ok);
 }
 

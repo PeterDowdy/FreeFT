@@ -1491,9 +1491,12 @@ static void testRetailBattleMusic() {
 	CHECK(retailBattleTrack("mission20.xml", robots) == "MX_BA_ROB"); // 5.0 vs 3.6
 	vector<string> reavers = {"reaver_male", "ghoul"};
 	CHECK(retailBattleTrack("mission15.xml", reavers) == "MX_BA_REA");
-	// Retail quirk: the argmax loop starts at track 1, so raiders alone give GEN
+	// Retail bug U8 fixed: the argmax loop started at track 1, so raiders alone gave GEN; now
+	// the raiders' family (track 0) plays
 	vector<string> raiders = {"raider_male", "raider_huge"};
-	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_GEN");
+	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_RAI");
+	vector<string> raider_tie = {"raider_male", "male"}; // 1.1 RAI vs 1.0 TRI
+	CHECK(retailBattleTrack("mission02.xml", raider_tie) == "MX_BA_RAI");
 
 	g_passed++;
 	printf("  PASS\n");
@@ -4547,8 +4550,11 @@ static void testAi15AttackCheckHandSwap() {
 	CHECK(retailWeaponHasAmmo(true, 0, 0) && !retailWeaponHasAmmo(false, 0, 5));
 	// CombatResultMessage 0x624cf0: the lowest flag wins
 	CHECK(retailAttackFlagKey(0) == nullptr);
-	CHECK(string(retailAttackFlagKey(attack_bad_weapon | attack_bad_range)) == "CombatBadWeapon");
-	CHECK(string(retailAttackFlagKey(attack_too_close)) == "CombatTooClose");
+	// retail bug U2 fixed: the keys combat.txt has (retail asked for CombatBadWeapon etc.)
+	CHECK(string(retailAttackFlagKey(attack_bad_weapon | attack_bad_range)) == "CombatFailBadWeapon");
+	CHECK(string(retailAttackFlagKey(attack_too_close)) == "CombatFailTooClose");
+	CHECK(string(retailAttackFlagKey(attack_bad_stats)) == "CombatFailBadStats");
+	CHECK(string(retailAttackFlagKey(attack_too_injured)) == "CombatFailTooInjured");
 	CHECK(string(retailAttackFlagKey(attack_blocked | attack_bad_ap)) == "CombatFailIsBlocked");
 
 	// SentryAI 0x53fed0: CanUse first; 0x40 not ready; 0x08 ready only with a reload; others
@@ -6968,6 +6974,62 @@ static void testMp30IndividualTurnGroups() {
 	printf("  PASS\n");
 }
 
+// ---- retail-bugfix line, bfu: UI / text (U1-U8) ------------------------------------------------
+
+static void testBugfixUiText() {
+	printf("Testing bugfix UI / text (U2 CombatFail keys, U4 ladder path cursor AP)...\n");
+	using namespace game;
+	// U2: every attack-check flag shows a key combat.txt has
+	for(int bit = 0; bit < 11; bit++)
+		CHECK(string(retailAttackFlagKey(1 << bit)).rfind("CombatFail", 0) == 0);
+	// U4: a path of 6 tiles on the ground plus a 9-unit ladder climb (1.5 tiles): the climb part
+	// is priced at the climb rate, the walk part at the walking rate (retail priced it all at
+	// the walking rate from the ground)
+	{
+		float t = world_units_per_retail_tile;
+		int ti = int(t);
+		Path path({int3(0, 0, 0), int3(6 * ti, 0, 0), int3(6 * ti, 9, 0)});
+		CHECK(std::abs(path.climbLength() - 9.0f) < 0.001f);
+		CHECK(std::abs(path.length() - (6.0f * t + 9.0f)) < 0.001f);
+		float walk = path.length() - path.climbLength();
+		float cost = retailMoveStepCost(walk / t, 0, false, false, 0) +
+					 retailMoveStepCost(path.climbLength() / t, 0, true, false, 0);
+		float expect = 6.0f * retailMoveAPPerTile(0) + 9.0f / t * retailMoveAPPerTile(retail_move_climb);
+		CHECK(std::abs(cost - expect) < 0.001f);
+		CHECK(cost > retailMoveStepCost(path.length() / t, 0, false, false, 0));
+		Path flat({int3(0, 0, 0), int3(4 * ti, 0, 0)});
+		CHECK(flat.climbLength() == 0.0f);
+	}
+	// U7: Jax (recruits/hm05.ent) has the tags his description names (retail: Babs's)
+	{
+		const retail::Recruit *jax = nullptr;
+		for(int i = 0; i < retail::g_recruit_count; i++)
+			if(string(retail::g_recruits[i].ent) == "hm05.ent")
+				jax = &retail::g_recruits[i];
+		CHECK(jax && string(jax->name) == "Jax");
+		CHECK(jax->tags[0] == int(SkillId::small_guns) && jax->tags[1] == int(SkillId::big_guns) &&
+			  jax->tags[2] == int(SkillId::energy_weapons) && jax->tags[3] == -1);
+	}
+	// U5: on open, an unpicked list takes the entry it shows; a real pick stays
+	{
+		int picks[3] = {-1, 3, -1}, shown[3] = {0, 3, 2};
+		creatorShownColorPicks(picks, shown);
+		CHECK(picks[0] == 0 && picks[1] == 3 && picks[2] == 2);
+		CustomSoldierDef def;
+		int shown0[3] = {0, 0, 0};
+		creatorShownColorPicks(def.color_picks, shown0);
+		SpriteColors applied = soldierColors(def);
+		auto same = [](const SegmentColor &a, const SegmentColor &b) {
+			return a.rgb == b.rgb && a.amount == b.amount && a.desat == b.desat;
+		};
+		CHECK(same(applied[SpriteSegment::hair], retailHairColors()[0]));
+		CHECK(same(applied[SpriteSegment::skin], retailSkinColors()[0]));
+		CHECK(same(applied[SpriteSegment::team], retailOtherColors()[0]));
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7089,6 +7151,7 @@ int main() {
 	testMp29SentryOverwatchMp();
 	testMp30IndividualTurnGroups();
 
+	testBugfixUiText();
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
 }

@@ -239,6 +239,13 @@ int soldierMaxHitPoints(const CustomSoldierDef &);
 bool sameSoldierSheet(const CustomSoldierDef &, const CustomSoldierDef &);
 // The soldier's sprite colours: `colors` with the HAIR / SKIN / OTHER picks applied
 SpriteColors soldierColors(const CustomSoldierDef &);
+// Retail bug U5 fix: the creator applies the entry each HAIR / SKIN / OTHER list shows on open,
+// so a pick of -1 (not picked) becomes the shown entry
+inline void creatorShownColorPicks(int picks[3], const int shown[3]) {
+	for(int i = 0; i < 3; i++)
+		if(picks[i] < 0)
+			picks[i] = shown[i] < 0 ? 0 : shown[i];
+}
 // Splits "a;b;c" retail item lists
 vector<string> splitItemList(Str list);
 

@@ -1207,6 +1207,17 @@ class CharCreateDialog : public ui::Window {
 			applyPrefab(prefab_idx);
 		else
 			refreshLabels();
+		applyShownColors();
+	}
+
+	// Retail bug U5: the lists showed their entry but 0x662be0(0) fired no change, so the
+	// character kept its own colours until an entry was picked; fixed: on open every list's shown
+	// entry is applied, as if picked (game::creatorShownColorPicks).
+	void applyShownColors() {
+		game::creatorShownColorPicks(m_color_pick, m_color_idx);
+		for(int i = 0; i < 3; i++)
+			if(m_color_pick[i] < colorTable(i).size())
+				m_colors[s_color_segs[i]] = colorTable(i)[m_color_pick[i]];
 	}
 
 	const game::CustomSoldierDef &mpResult() const { return m_mp_result; }
@@ -1887,12 +1898,12 @@ class CharCreateDialog : public ui::Window {
 	vector<string> m_selected_traits;
 	Info m_info;
 	bool m_tough_guy = false;
-	// Retail quirk: the lists show entry 0 (0x662be0(0) does not fire the change callback), but
-	// the preview actor (and so the committed character, 0x45e163) keeps its own colours until
-	// an entry is picked: none for a new character, the .ent colours for a MODIFY'd prefab.
+	// Retail bug U5 (fixed by applyShownColors): the lists show entry 0 (0x662be0(0) does not
+	// fire the change callback), and the preview actor (and so the committed character,
+	// 0x45e163) kept its own colours until an entry was picked.
 	int m_color_idx[3] = {0, 0, 0};
 	int m_open_picker = -1;
-	int m_color_pick[3] = {-1, -1, -1}; // -1: not picked (keeps the character's own colours)
+	int m_color_pick[3] = {-1, -1, -1}; // -1: not picked (set on open by applyShownColors)
 	game::SpriteColors m_colors;
 	bool m_mp = false;
 	game::CustomSoldierDef m_mp_result;
