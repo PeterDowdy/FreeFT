@@ -2142,18 +2142,16 @@ SoldierRPG &SinglePlayerMode::soldierRPG(const string &name) {
 }
 
 void SinglePlayerMode::clampRacialStats(SoldierRPG &rpg) {
-	// Base SPECIAL within races.txt statbase min..max; final stats (after traits) within
-	// [1, racial max + 2] (exe 0x608a60)
+	// Final stats (base + traits + modifiers) within [1, racial max + 2] (exe 0x6088d0: the
+	// stored base is taken as it is, only the sum is clamped). mp29: the base was clamped to
+	// races.txt statbase min..max here as well, which took a point off every stat whose stored
+	// base is above it (premades such as an ST 11 human) each time a chem stage was applied or
+	// reverted, so the stat (and max HP with it) stayed 1 low after the chem ended. The
+	// creator's base limits are finalizeNewSoldier's.
 	const auto &race = retail::raceRules(rpg.race);
-	int base[7], cur[7];
-	retailBaseSpecial(rpg, base);
-	retailSpecial(rpg, cur);
 	int *out[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
-	for(int i = 0; i < 7; i++) {
-		int delta = cur[i] - base[i];
-		int b = clamp(base[i], race.stat_min[i], race.stat_max[i]);
-		*out[i] = clamp(b + delta, 1, race.stat_max[i] + 2);
-	}
+	for(int i = 0; i < 7; i++)
+		*out[i] = clamp(*out[i], 1, race.stat_max[i] + 2);
 }
 
 void SinglePlayerMode::finalizeNewSoldier(SoldierRPG &rpg) {
