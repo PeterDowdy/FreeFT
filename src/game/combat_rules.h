@@ -918,6 +918,16 @@ float retailMoveStepCost(float tiles, int stance, bool climb, bool tunnel_rat, i
 // mp29: the overwatch command (dispatcher 0x576819) arms only with AP / max AP (vfunc 0x5a4)
 // at 1.0 (log_overwatchRequiresAP otherwise)
 bool retailOverwatchArms(float ap, float max_ap);
+// mp30: one unit's share of a turn group's key (0x50b160: the mean over the group's units of
+// current PE (stats block +0xd) x AP / max AP (vfunc 0x5a4))
+float retailTurnGroupUnitKey(int perception, float ap, float max_ap);
+// mp30: the order the turn groups play in (0x510a90 at TB start, 0x510310 at each round's end):
+// highest key first, equal keys in their previous order (MSVC std::sort below 17 groups is an
+// insertion sort, which keeps them; above, its introsort part does not, FreeFT keeps them too)
+std::vector<int> retailTurnGroupOrder(const float *keys, int count);
+// mp30: the leftover AP a unit keeps as AC when its turn ends (0x814 = 0x57d910: +0x95d =
+// ftol(AP), truncated; cleared by 0x810 when its group's next turn starts)
+int retailLeftoverApAC(float ap);
 
 // fin25: the TB / ITB move cursor's AP number (WGameWorld 0x4a2840 -> 0x4a2b70 -> actor vfunc
 // 0x458 = 0x55aff0). 0x55aff0 builds a path to the cursor point and prices its whole length

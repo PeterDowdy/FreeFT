@@ -86,6 +86,11 @@ class DeathMatch {
 	virtual int teamFrags(int team) const { return 0; }
 	virtual int winnerTeam() const { return -1; }
 	virtual bool isTurnBased() const { return false; }
+	// mp30: game.turnBasedMulti (world+0x791): 0 Off (CTB), 1 Individual (world+0x427 = 1: every
+	// unit is its own group, 0x509700), 2 Squad (world+0x427 = 2: a squad moves at once, 0x509480)
+	virtual int turnBasedMode() const { return isTurnBased() ? 2 : 0; }
+	// Individual mode: the unit whose turn it is (the current group's unit); none otherwise
+	virtual EntityRef activeTurnUnit() const { return EntityRef(); }
 	virtual int activeTurnClient() const { return -1; }
 	virtual double turnTimeRemaining() const { return 0.0; }
 	virtual float activeTurnAp() const { return 0.0f; }
@@ -187,7 +192,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	//TODO: decrease data sent over the net
 	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1,
 					 double time_limit = 600.0, int score_limit = 0, bool friendly_fire = false,
-					 bool turn_based = false, int point_budget = 5000);
+					 int turn_based = 0, int point_budget = 5000);
 
 	void setAdminCallback(AdminCallback cb) { m_admin_callback = std::move(cb); }
 	void setUnbanCallback(UnbanCallback cb) { m_unban_callback = std::move(cb); }
@@ -345,9 +350,23 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	int teamFrags(int team) const override;
 	int winnerTeam() const override { return m_winner_team; }
 	bool isTurnBased() const override { return m_turn_based; }
+	int turnBasedMode() const override { return m_turn_based ? m_tb_mode : 0; }
+	EntityRef activeTurnUnit() const override { return m_active_turn_unit; }
 	int activeTurnClient() const override { return m_active_turn_client; }
 	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
 	float activeTurnAp() const override { return clientTurnAp(m_active_turn_client); }
+	// mp30: command 0x0d (characterEndTurn, 0x477a80 -> dispatcher 0x576319): on the unit's own
+	// turn its leftover AP become AC (0x814) and its turn ends (0x5072c0)
+	string mpEndUnitTurn(int client_id, EntityRef unit);
+	// mp30: the turn groups in their order (0x510a90 / 0x510310): the current one is
+	// turnGroupIndex(); each holds the client and its units
+	struct TurnGroup {
+		int client_id = -1;
+		vector<EntityRef> units;
+		float key = 0.0f; // 0x50b160: mean of current PE x AP / max AP over the units
+	};
+	const vector<TurnGroup> &turnGroups() const { return m_tb_groups; }
+	int turnGroupIndex() const { return m_tb_group_idx; }
 	float clientTurnAp(int client_id) const override;
 	int pointBudget() const override { return m_point_budget; }
 
@@ -426,7 +445,16 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void broadcastChatLine(const string &line);
 	void sendTeamChatLine(int team, const string &line);
 	void sendSystemMessage(int target_id, const string &line);
+	// mp30: ends the current group's turn (0x507610: squadEndTurn 0x22, /endturn, the timer
+	// 0x5079c0) and starts the next group's; builds the groups when none exist (0x506b30)
 	void advanceTurn();
+	// mp30: retail's turn groups (0x506b30 / 0x509480 / 0x509700, sorted by 0x510a90)
+	void rebuildTurnGroups();
+	float turnGroupKey(const TurnGroup &) const;
+	bool turnGroupHasTurn(const TurnGroup &) const;
+	void startTurnGroup(int idx);
+	void passTurnGroups();
+	bool unitLiving(EntityRef) const;
 	bool hasLivingPC(int client_id) const;
 	bool checkLastSideStanding();
 	bool hasRetailAssaultGoals();
@@ -464,6 +492,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	int m_score_limit = 0;
 	bool m_friendly_fire = false;
 	bool m_turn_based = false;
+	int m_tb_mode = 0; // mp30: 0 Off, 1 Individual, 2 Squad (game.turnBasedMulti)
+	vector<TurnGroup> m_tb_groups;
+	int m_tb_group_idx = -1;
+	EntityRef m_active_turn_unit;
 	int m_point_budget = 5000;
 	MpServerOptions m_options;
 	int m_lighting_hour = 12; // the game's start hour
@@ -651,6 +683,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int teamFrags(int team) const override;
 	int winnerTeam() const override { return m_winner_team; }
 	bool isTurnBased() const override { return m_turn_based; }
+	int turnBasedMode() const override { return m_turn_based ? m_tb_mode : 0; }
+	EntityRef activeTurnUnit() const override { return m_active_turn_unit; }
 	int activeTurnClient() const override { return m_active_turn_client; }
 	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
 	float activeTurnAp() const override { return m_turn_based ? m_active_turn_ap : 0.0f; }
@@ -724,6 +758,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	// mpOverwatch) and the server's SentryAI state of the own soldiers
 	void sendSentry(EntityRef unit, int mode, int threshold_level);
 	void sendOverwatch(EntityRef unit);
+	// mp30: command 0x0d for one unit (characterEndTurn ends each selected unit's turn)
+	void sendEndUnitTurn(EntityRef unit);
 	SentryView sentryView(EntityRef) const override;
 	bool unitOwnTurn(EntityRef) const override;
 	// The sheet this client sent for one of its own soldiers (the Skilldex values), else null
@@ -747,6 +783,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int m_score_limit = 0;
 	bool m_friendly_fire = false;
 	bool m_turn_based = false;
+	int m_tb_mode = 0;
+	EntityRef m_active_turn_unit;
 	int m_point_budget = 5000;
 	int m_active_turn_client = -1;
 	double m_turn_timer = 0.0;

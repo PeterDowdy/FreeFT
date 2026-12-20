@@ -313,6 +313,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void setHitPoints(int hp) { m_hit_points = hp; }
 	void setMaxHitPoints(int max_hp) { m_max_hit_points = max(1, max_hp); }
 	void setBonusAC(int ac) { m_bonus_ac = max(0, ac); }
+	int bonusAC() const { return m_bonus_ac; }
 	int armorClass() const;
 	void onAttackMiss(bool is_pellet = false);
 

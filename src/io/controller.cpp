@@ -4367,9 +4367,22 @@ void Controller::updatePC() {
 		return;
 	}
 
-	int idx = 0;
+	// mp30: MP squads are commanded like SP ones: the client's active soldier
+	int idx = clamp(m_mp_active_pc, 0, (int)pcs.size() - 1);
 	if(const auto *sp = singlePlayerMode())
 		idx = clamp(sp->activePCIndex(), 0, (int)pcs.size() - 1);
+	else if(const Actor *cur = m_world->refEntity<Actor>(pcs[idx].entityRef());
+			!cur || cur->isDead() || cur->isDying()) {
+		// the active soldier died: the first living one of the squad
+		for(int i = 0; i < (int)pcs.size(); i++)
+			if(const Actor *a = m_world->refEntity<Actor>(pcs[i].entityRef());
+			   a && !a->isDead() && !a->isDying()) {
+				idx = m_mp_active_pc = i;
+				m_selected_pcs = {i};
+				m_command_all_squad = false;
+				break;
+			}
+	}
 
 	if(m_pc && pcs[idx] == *m_pc)
 		return;
@@ -4721,6 +4734,10 @@ void Controller::onInput(const InputEvent &event) {
 				}
 			}
 			m_pc_controller->setStance(target_stance);
+			// mp30: MP: every selected unit (the server pays each one's AP)
+			for(EntityRef unit : mpSelectedUnits())
+				if(unit != m_actor_ref)
+					m_world->sendOrder(new ChangeStanceOrder(target_stance), unit);
 		}
 	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 			   event.keyDown('\'')) &&
@@ -4894,6 +4911,29 @@ void Controller::onInput(const InputEvent &event) {
 		bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
 		bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
 
+		if(vector<EntityRef> mp_units = mpSelectedUnits(); mp_units.size() > 1) {
+			// mp30: MP: the attack command for each selected unit (the server checks and pays
+			// each one's AP, payCtbAP; in TB only the units on their own turn)
+			auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+			for(EntityRef unit : mp_units) {
+				Actor *member_actor = m_world->refEntity<Actor>(unit);
+				if(!member_actor || (dmc && dmc->isTurnBased() && !dmc->unitOwnTurn(unit)))
+					continue;
+				const auto &mw = member_actor->inventory().weapon();
+				if(mw.needAmmo() && !mw.hasMeleeAttack() &&
+				   member_actor->inventory().ammo().count == 0)
+					continue;
+				if(!mw.isDummy() &&
+				   !member_actor->proto().canUseWeapon(mw.classId(), member_actor->stance()))
+					continue;
+				Maybe<AttackMode> member_mode = pickAttackMode(member_actor);
+				if(entity)
+					m_world->sendOrder(makeAttack(member_actor, member_mode, entity->ref()), unit);
+				else
+					m_world->sendOrder(makeAttack(member_actor, member_mode, target_pos), unit);
+			}
+			return;
+		}
 		if(multi_all || multi_sel) {
 			using CM = std::decay_t<decltype(sp->combatMode())>;
 			bool uses_ap = sp->combatMode() != CM::real_time;
@@ -5114,6 +5154,17 @@ void Controller::onInput(const InputEvent &event) {
 				return;
 			}
 
+			// mp30: MP: a click on a soldier of our own squad selects it (Shift: adds / removes)
+			if(clicked_actor && !singlePlayerMode() && !clicked_actor->isDead() &&
+			   dynamic_cast<DeathMatchClient *>(m_game_mode)) {
+				for(int i = 0; i < squadCount(); i++)
+					if(const PlayableCharacter *member = squadPC(i);
+					   member && member->entityRef() == clicked_actor->ref()) {
+						retailSelectMember(i, event.pressed(InputModifier::lshift) ||
+												  event.pressed(InputModifier::rshift));
+						return;
+					}
+			}
 			if(clicked_actor && !m_world->factionsHostile(0, clicked_actor->factionId()) &&
 			   !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
@@ -5164,7 +5215,30 @@ void Controller::onInput(const InputEvent &event) {
 
 			// Game option FORMATIONS, inverted while F is held
 			bool use_formation = m_config.formations_on != m_formation_key_held;
-			if(multi_all && !uses_ap && use_formation) {
+			vector<EntityRef> mp_units = mpSelectedUnits();
+			if(mp_units.size() > 1) {
+				// mp30: MP: the move command for each selected unit (retail sends it for every
+				// selected unit; the server pays each one's TB steps, 0x55ba20)
+				int slot = 0;
+				for(EntityRef unit : mp_units) {
+					const Actor *member_actor = m_world->refEntity<Actor>(unit);
+					if(!member_actor)
+						continue;
+					if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+					   dmc && dmc->isTurnBased() && !dmc->unitOwnTurn(unit))
+						continue;
+					int3 offset(0, 0, 0);
+					if(slot > 0) {
+						int ring = (slot + 1) / 2;
+						int side = (slot % 2 == 1) ? 1 : -1;
+						offset = int3(side * ring * 3, 0, -ring * 2);
+					}
+					auto *move = new MoveOrder(wpos + offset, run);
+					move->m_ap_reserve = alt_held ? moveReserveAP(member_actor) : 0.0f;
+					m_world->sendOrder(move, unit);
+					slot++;
+				}
+			} else if(multi_all && !uses_ap && use_formation) {
 				sp->moveSquadInFormation(float3(wpos), run);
 			} else if(multi_all || multi_sel) {
 				vector<int> move_indices;
@@ -5262,7 +5336,9 @@ void Controller::onInput(const InputEvent &event) {
 		if(m_full_isect.empty())
 			m_full_isect = m_viewer.trace(screen_ray, m_actor_ref);
 	} else if(event.mouseButtonDown(InputButton::left) && !event.pressed(InputModifier::lctrl)) {
-		if(singlePlayerMode() && !mouse_over_hud) {
+		// mp30: MP squads drag-select too
+		if((singlePlayerMode() || (dynamic_cast<DeathMatchClient *>(m_game_mode) && squadCount() > 1)) &&
+		   !mouse_over_hud) {
 			m_drag_selecting = true;
 			m_drag_start = m_drag_end = event.mousePos();
 		} else {
@@ -5274,17 +5350,16 @@ void Controller::onInput(const InputEvent &event) {
 		int dx = std::abs(m_drag_end.x - m_drag_start.x);
 		int dy = std::abs(m_drag_end.y - m_drag_start.y);
 		if(max(dx, dy) > 12) {
-			if(auto *sp = singlePlayerMode()) {
+			if(singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode)) {
 				FRect sel_rect(float2(float(min(m_drag_start.x, m_drag_end.x)),
 									  float(min(m_drag_start.y, m_drag_end.y))),
 							   float2(float(max(m_drag_start.x, m_drag_end.x)),
 									  float(max(m_drag_start.y, m_drag_end.y))));
 				vector<int> selected_pcs;
 				int living_count = 0;
-				for(int i = 0; i < sp->pcCount(); i++) {
-					PlayableCharacter *member = sp->pcAt(i);
-					Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-					if(!act || act->isDead())
+				for(int i = 0; i < squadCount(); i++) {
+					const Actor *act = squadActor(i);
+					if(!act)
 						continue;
 					living_count++;
 					float2 center_scr = worldToViewport(act->boundingBox().center());
@@ -5292,31 +5367,32 @@ void Controller::onInput(const InputEvent &event) {
 					if(pointInRect(center_scr, sel_rect) || pointInRect(feet_scr, sel_rect))
 						selected_pcs.push_back(i);
 				}
-				if(sp->combatMode() == CombatMode::itb && !selected_pcs.empty() &&
-				   (selected_pcs.size() > 1 || selected_pcs[0] != sp->activePCIndex())) {
-					showHudNotification("ITB: finish active soldier's turn first");
+				bool refused = false;
+				for(int i : selected_pcs)
+					refused |= squadSelectRefused(i);
+				if(refused) {
+					showHudNotification(singlePlayerMode() ?
+											"ITB: finish active soldier's turn first" :
+											"It is not this soldier's turn.");
 				} else if(selected_pcs.size() >= 2 && (int)selected_pcs.size() >= living_count &&
 				   living_count > 1) {
 					m_selected_pcs = selected_pcs;
-					sp->selectPC(selected_pcs[0]);
-					updatePC();
+					squadSelect(selected_pcs[0]);
 					m_command_all_squad = true;
 					showHudNotification(stdFormat("Selected %d squad members (ALL SQUAD)",
 												  (int)selected_pcs.size()));
 				} else if(selected_pcs.size() >= 2) {
 					m_selected_pcs = selected_pcs;
-					sp->selectPC(selected_pcs[0]);
-					updatePC();
+					squadSelect(selected_pcs[0]);
 					m_command_all_squad = false;
 					showHudNotification(stdFormat("Selected %d of %d squad members",
 												  (int)selected_pcs.size(), living_count));
 				} else if(selected_pcs.size() == 1) {
 					m_selected_pcs = selected_pcs;
-					sp->selectPC(selected_pcs[0]);
-					updatePC();
+					squadSelect(selected_pcs[0]);
 					m_command_all_squad = false;
-					string name = sp->pcAt(selected_pcs[0]) ?
-									  sp->pcAt(selected_pcs[0])->character().name() :
+					string name = squadPC(selected_pcs[0]) ?
+									  squadPC(selected_pcs[0])->character().name() :
 									  string("Soldier");
 					showHudNotification(stdFormat("Selected %s", name.c_str()));
 				}
@@ -5406,6 +5482,7 @@ void Controller::update(double time_diff) {
 	hud::HudInventory::s_item_skill_target = m_cursor_mode == CursorMode::skill_target &&
 										m_active_skill_id == 13;
 	updateSaveShot(time_diff);
+	mpFollowTurnUnit(); // mp30
 	updatePC();
 	// MP game end: the in-world won / failed line, then the end screen picture
 	if(auto *dmode = dynamic_cast<const DeathMatch *>(m_game_mode); dmode && dmode->isMatchOver())
@@ -6873,21 +6950,14 @@ bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_he
 		return false;
 	int2 resolution = m_gfx_device.window_ref->size();
 	float2 vp_size = float2(resolution);
-	auto *sp = singlePlayerMode();
-	if(!sp) {
-		if(m_actor_ref && pointInRect(pos, squadTabRect(vp_size, 0))) {
-			centerCameraOnPC();
-			return true;
-		}
-		return false;
-	}
-	if(sp->pcCount() <= 0)
+	// mp30: the MP squad's tabs work like SP's (one tab per soldier, retail selection)
+	if(squadCount() <= 0)
 		return false;
 
-	int count = min(6, sp->pcCount());
+	int count = min(6, squadCount());
 
 	for(int i = 0; i < count; i++) {
-		const PlayableCharacter *member = sp->pcAt(i);
+		const PlayableCharacter *member = squadPC(i);
 		if(!member)
 			continue;
 		FRect card = squadTabRect(vp_size, i);
@@ -6914,10 +6984,13 @@ bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_he
 			return true;
 		}
 
-		if(sp->combatMode() == CombatMode::itb && i != sp->activePCIndex()) {
-			showHudNotification("ITB: finish active soldier's turn first");
+		if(squadSelectRefused(i)) {
+			showHudNotification(singlePlayerMode() ? "ITB: finish active soldier's turn first" :
+													 "It is not this soldier's turn.");
 			return true;
 		}
+		if(!member_actor || member_actor->isDead())
+			return true;
 
 		if(shift_held && count > 1) {
 			m_command_all_squad = false;
@@ -6928,15 +7001,12 @@ bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_he
 			} else {
 				m_selected_pcs.push_back(i);
 			}
-			if(!m_selected_pcs.empty()) {
-				sp->selectPC(m_selected_pcs[0]);
-				updatePC();
-			}
+			if(!m_selected_pcs.empty())
+				squadSelect(m_selected_pcs[0]);
 			return true;
 		}
 
-		sp->selectPC(i);
-		updatePC();
+		squadSelect(i);
 		m_command_all_squad = false;
 		m_selected_pcs = {i};
 		return true;
@@ -7043,35 +7113,42 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 	};
 	const Color tab_yellow(215, 205, 100), tab_dead(200, 80, 70);
 
-	// Multiplayer: the active MP character's tab
+	// mp30: Multiplayer: one tab per soldier of the client's squad, as in SP
 	if(!sp) {
-		if(!m_actor_ref)
-			return;
-		const Actor *mp_actor = m_world->refEntity<Actor>(m_actor_ref);
-		if(!mp_actor)
-			return;
-
-		bool alive = !mp_actor->isDead();
-		int hp = alive ? int(mp_actor->hitPoints()) : 0;
-		int max_hp = mp_actor->maxHitPoints() > 0 ?
-						 mp_actor->maxHitPoints() :
-						 max(1, int(mp_actor->proto().actor->hit_points));
-		float hp_frac = alive ? clamp(float(hp) / float(max_hp), 0.0f, 1.0f) : 0.0f;
-
-		FRect card = squadTabRect(vp_size, 0);
-
-		string name;
-		if(m_pc && !m_pc->character().name().empty())
-			name = m_pc->character().name();
-		else if(const GameClient *client = m_game_mode->client(mp_actor->clientId());
-				client && !client->nick_name.empty())
-			name = client->nick_name;
-		else
-			name = formatActorDisplayName(mp_actor);
-		if(name.size() > 8)
-			name = name.substr(0, 8);
-		drawTab(card, true, alive ? tab_yellow : tab_dead, name, alive, hp_frac,
-				FColor(1.0f, 1.0f, 1.0f, 1.0f));
+		int count = min(6, squadCount());
+		for(int i = 0; i < count; i++) {
+			const PlayableCharacter *member = squadPC(i);
+			if(!member)
+				continue;
+			const Actor *mp_actor = m_world->refEntity<Actor>(member->entityRef());
+			bool alive = mp_actor && !mp_actor->isDead();
+			int hp = alive ? int(mp_actor->hitPoints()) : 0;
+			int max_hp = !mp_actor ? 1 :
+						 mp_actor->maxHitPoints() > 0 ?
+									 mp_actor->maxHitPoints() :
+									 max(1, int(mp_actor->proto().actor->hit_points));
+			float hp_frac = alive ? clamp(float(hp) / float(max_hp), 0.0f, 1.0f) : 0.0f;
+			FRect card = squadTabRect(vp_size, i);
+			bool hovered = pointInRect(mpos, card);
+			bool is_active = i == squadActiveIndex();
+			bool in_subset = alive && isOneOf(i, m_selected_pcs);
+			string name = member->character().name();
+			if(name.empty())
+				if(const GameClient *client = m_game_mode->currentClient())
+					name = client->nick_name;
+			if(name.size() > 8)
+				name = name.substr(0, 8);
+			Color name_col = !alive ? tab_dead : is_active ? Color(255, 240, 130) : tab_yellow;
+			drawTab(card, is_active, name_col, name, alive, hp_frac, FColor(1.0f, 1.0f, 1.0f, 1.0f));
+			FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
+							 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
+							 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
+															 FColor();
+			if(outline.a > 0.0f) {
+				canvas.setMaterial({});
+				canvas.addRect(card.inset(1.0f), outline);
+			}
+		}
 		return;
 	}
 

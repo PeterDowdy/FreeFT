@@ -53,7 +53,7 @@ bool Controller::retailSentryCommandsBlocked() const {
 	return !dm || dm->isTurnBased();
 }
 
-// mp29: the MP client's unit the HUD commands (FreeFT MP selects one soldier, the active one)
+// mp29 / mp30: the MP client's active unit (the HUD shows it; overwatch 0x49ec70 is for it)
 EntityRef Controller::mpSentryUnit() const {
 	if(singlePlayerMode() || !dynamic_cast<const DeathMatchClient *>(m_game_mode))
 		return {};
@@ -66,7 +66,7 @@ void Controller::retailSetSentry(int mode) {
 		return;
 	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !singlePlayerMode()) {
 		// commands 0x0e for the selected living units; no MP test (dispatcher 0x5763fd)
-		if(EntityRef unit = mpSentryUnit())
+		for(EntityRef unit : mpSelectedUnits())
 			dmc->sendSentry(unit, clamp(mode, 0, 2), -1);
 		return;
 	}
@@ -81,9 +81,13 @@ void Controller::retailCycleSentryThreshold() {
 	if(retailSentryCommandsBlocked())
 		return;
 	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !singlePlayerMode()) {
-		// command 0x0f (brain 0x2d0, +0x1b1)
-		if(EntityRef unit = mpSentryUnit())
-			dmc->sendSentry(unit, -1, (dmc->sentryView(unit).threshold + 1) % sentry_threshold_count);
+		// command 0x0f (brain 0x2d0, +0x1b1) for the selected units: all move to the level
+		// after the active one's
+		if(EntityRef lead = mpSentryUnit()) {
+			int want = (dmc->sentryView(lead).threshold + 1) % sentry_threshold_count;
+			for(EntityRef unit : mpSelectedUnits())
+				dmc->sendSentry(unit, -1, want);
+		}
 		return;
 	}
 	auto *sp = singlePlayerMode();
