@@ -786,6 +786,11 @@ static int testBugfixBfwItemsCampaign(World &world, SinglePlayerMode &sp, Actor 
 	sp.triggerVM().runAction(death, world, sp);
 	check(sp.triggerVM().failureTextKey() == "M01_FAILUREA",
 		  "mission01 death text uses M01_FAILUREA (bug M2 fixed)");
+	// M5: mission05's Set Death Text M01_FAILUREA4 shows M05_FAILUREA4
+	death.p1 = "M01_FAILUREA4";
+	sp.triggerVM().runAction(death, world, sp);
+	check(sp.triggerVM().failureTextKey() == "M05_FAILUREA4",
+		  "mission05 death text uses M05_FAILUREA4 (bug M5 fixed)");
 	death.p1 = old_key;
 	sp.triggerVM().runAction(death, world, sp);
 	return failures;
@@ -5501,6 +5506,12 @@ int testMapReentry(const string &map_name) {
 			  format("% a hurt unit keeps its HP (% / %) and position (% off)", when, snap.live_hp,
 					 live ? live->hitPoints() : -99,
 					 live ? distance(live->pos(), snap.live_pos) : -1.0f));
+		// The spawned hostile unit's position as restored, before the door wait below gives the AI
+		// time: an idle unit may wander off (its random draws decide that), which is not what this
+		// check is about
+		float spawned_off = -1.0f;
+		if(auto units = findTagged(*world, "fin19a_spawned"); units.size() == 1)
+			spawned_off = distance(units[0]->pos(), snap.spawned_pos);
 		const Door *door = snap.door_idx >= 0 ? world->refEntity<Door>(snap.door_idx) : nullptr;
 		bool door_ok = snap.door_idx < 0;
 		for(int t = 0; t < 120 && door && !door_ok; t++) {
@@ -5529,12 +5540,12 @@ int testMapReentry(const string &map_name) {
 			Actor *u = units.size() == 1 ? units[0] : nullptr;
 			check(u && u->proto().id == snap.spawned_proto && !u->isDead() &&
 					  u->hitPoints() == snap.spawned_hp && u->factionId() == snap.spawned_faction &&
-					  u->xpReward() == 77 && u->AI() != nullptr && distance(u->pos(), snap.spawned_pos) < 1.0f,
+					  u->xpReward() == 77 && u->AI() != nullptr && spawned_off >= 0.0f && spawned_off < 1.0f,
 				  format("% a unit spawned after the load is back once (% found): % HP %, faction %, "
 						 "AI %, % off (want % HP %)",
 						 when, (int)units.size(), u ? u->proto().id : string("-"),
 						 u ? u->hitPoints() : -99, u ? u->factionId() : -99, u && u->AI(),
-						 u ? distance(u->pos(), snap.spawned_pos) : -1.0f, snap.spawned_proto, snap.spawned_hp));
+						 spawned_off, snap.spawned_proto, snap.spawned_hp));
 			check(dead.size() == 1 && dead[0]->isDead() &&
 					  distance(dead[0]->pos(), snap.spawned_dead_pos) < 0.5f,
 				  format("% a spawned unit killed before leaving lies there (% found)", when,

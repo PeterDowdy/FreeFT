@@ -18,8 +18,8 @@ happen in FreeFT, or FreeFT does nothing where retail also does nothing.
 Confidence: **confirmed** = decoded from BOS.exe with the code path read, or measured in retail (or both).
 **inferred** = the code is decoded, but the effect on the player is reasoned out, or a full decode is missing.
 
-**Total: 89 bugs** (combat 18, character / stats / perks / skills 15, items / inventory / trading 5,
-AI 24, campaign / missions / scripts 4, world map / encounters 5, UI / text 8, multiplayer 3,
+**Total: 90 bugs** (combat 18, character / stats / perks / skills 15, items / inventory / trading 5,
+AI 24, campaign / missions / scripts 5, world map / encounters 5, UI / text 8, multiplayer 3,
 engine / data / other 7), plus 14 debatable items in the last section.
 
 ---
@@ -106,7 +106,7 @@ engine / data / other 7), plus 14 debatable items in the last section.
 | A23 | Unknown zone names cover the whole map | "New Zone" and other unknown zone names act as the whole map; a named zone without Never Leave Zone only changes the Follow radius and one zone test. | ai13 | Kept | confirmed |
 | A24 | "Player Move State - Wander" does nothing | The trigger action only logs "Wander Zone disabled" and changes nothing. (May be a deliberate disable; see D4.) | 0x67c810; ai12 | Kept: `trigger_vm.cpp` | confirmed |
 
-## 5. Campaign, missions, scripts (4)
+## 5. Campaign, missions, scripts (5)
 
 | # | Bug | What the player sees | Evidence | FreeFT | Conf. |
 |---|---|---|---|---|---|
@@ -114,6 +114,7 @@ engine / data / other 7), plus 14 debatable items in the last section.
 | M2 | Empty mission 1 failure text | Mission 1 sets its death text to M01_FAILUREA1, which is not in the locale, so the Failure window is empty. | Set Death Text 0x680870; ui9 (shot f6) | Kept; `testUi9LeaderDeathFailure` | confirmed |
 | M3 | Mission 25 "PRESERVE - Reset Terminals" does nothing | The trigger sets the state of terminal_elevator / head_terminal, but they are plain Switches whose state setter is empty. | Switch vtable 0x81ac64 slot 0x7d4 = 0x50fd90; rules8 | Kept: `trigger_vm.cpp` | confirmed |
 | M4 | Special encounter Z27 can never fire | Z27 (Evereddy Bunny) is in campaign.txt's specials but has no bos.cam cell, and its actors' sprite is in no archive. | bos.cam scan, all 26 other Zs measured (retail7 R7.1); blk2 | Matches (Z27 never fires; actors dropped) | confirmed |
+| M5 | Empty mission 5 failure text | Mission 5's first-tick trigger sets its death text to M01_FAILUREA4, which no locale has (mission05's locale has M05_FAILUREA4), so the Failure window is empty. | Set Death Text 0x680870; mission05.mis trigger "before_first_tick"; MIS_05_Speech.txt; all locale files scanned; found during the fix pass (bfw) | Kept | confirmed |
 
 ## 6. World map, random encounters (5)
 
