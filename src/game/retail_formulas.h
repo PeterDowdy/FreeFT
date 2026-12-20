@@ -61,8 +61,10 @@ float retailTauntBaseChance(RetailTaunt);
 // (per controller); p >= 1 always taunts.
 float retailTauntChance(float base, double seconds_since_last, bool same_unit);
 
-// Radiation special damage (0x619f9d -> vfunc 0x5e0 = 0x57b4c0): rad points = impact damage,
-// minus amount x trunc(resist / 100), so resistance only matters at 100 or more (quirk kept).
+// Radiation special damage (0x619f9d -> vfunc 0x5e0 = 0x57b4c0): rad points = impact damage
+// minus its resisted share, trunc(amount * (100 - resist) / 100), resist clamped to [0, 100].
+// Retail bug C15: retail used amount x trunc(resist / 100), so resistance below 100 % did
+// nothing; fixed.
 int retailRadImpactPoints(int damage, int rad_resist);
 // Rad Child (0x57b630): rads added (after resist) heal trunc(0.2 x amount) HP, capped at max HP.
 int retailRadChildHeal(int rads_added);
@@ -164,7 +166,8 @@ constexpr int retail_alignment_steal = 5, retail_alignment_damage = 1,
 //  2. Requirements (item vfunc 0x170 = 0x5c1750: every SPECIAL >= the item's Requirements): for a
 //     weapon the unit's ST counts 3 x Weapon Handling (perk 67, actor+0xea6) and +2 with
 //     Bracing (perk 74, actor+0xec2) while standing (vfunc 0x3a4) and the weapon's current mode
-//     skill is bigGuns or energyWeapons (quirk: energy weapons too): "badRequirements".
+//     skill is bigGuns (retail bug C16: retail also counted energyWeapons; fixed as perk.txt
+//     says, "large guns"): "badRequirements".
 //  3. A broken item (+0x18a): "brokenItem". Otherwise, for an item the unit holds (vfunc 0x558):
 //     slot 0 (Hand1) needs the left arm (vfunc 0x438), slot 1 (Hand2) the right arm (0x434):
 //     "leftArmBroken" / "rightArmBroken"; the natural punch (+0xf9e) the left arm; the natural
@@ -185,7 +188,7 @@ struct RetailUseParams {
 	int strength = -1; // < 0: unknown, the requirement is not checked
 	int min_strength = 0;
 	int weapon_handling = 0;
-	bool bracing = false, standing = false, big_or_energy_skill = false;
+	bool bracing = false, standing = false, big_guns_skill = false;
 	bool broken = false;
 	enum { not_held = -1, hand1 = 0, hand2 = 1, punch = 2, kick = 3 };
 	int slot = not_held;

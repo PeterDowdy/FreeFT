@@ -250,6 +250,10 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 						sp->refundCommandAttackAP(ref(), commandAttackAPCost(order));
 					order.m_command_ap = true;
 				}
+				// Retail bug C18: 0x546760 copied only the run bit into the approach move's
+				// flags; bits 1-31 (bit 2: keep the weapon's AP reserve) were uninitialised stack
+				// ([esp+0x47] at 0x546c09). Fixed as the flags are evidently meant to start: clear
+				// (no AP reserve), as FreeFT always did.
 				POrder move_order(new MoveOrder(dest, order.m_command_run));
 				move_order->setFollowup(POrder(order.clone()));
 				setInternalOrder(std::move(move_order));

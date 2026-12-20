@@ -2407,8 +2407,9 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	// adds the flat Melee Damage (stats+0xb1), any other mode is x (1 + 0.15 x Bonus Ranged
 	// Damage); fire damage x 1.15 with Pyromaniac (applied on impact, where the damage type is
 	// known). On impact (0x612f84..0x61302c): electrical x 0.5 / 1.5, Living Anatomy +5 on a
-	// living target (both in Actor::onImpact), x (1 + Bonus Damage %), unarmed x (1 + 0.15 x
-	// Bonus HtH Attacks) (0x61300d; quirk kept: the perk text promises -1 AP).
+	// living target (both in Actor::onImpact), x (1 + Bonus Damage %). Retail bug C12: 0x61300d
+	// also multiplied unarmed damage by (1 + 0.15 x Bonus HtH Attacks); fixed as the perk text
+	// says ("your Hand-to-Hand attacks cost 1 AP less"): no damage, -1 AP (weaponAPCost).
 	// Weapon skill does not scale damage in retail (catalogue row 122).
 	const RetailDerivedStats derived = retailDerivedStats(*rpg);
 	float mult = 1.0f + float(derived.bonus_damage) / 100.0f;
@@ -2422,9 +2423,6 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		mult *= (base_dmg + float(derived.melee_damage)) / base_dmg;
 	else if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
 		mult *= 1.0f + 0.15f * float(ranged_ranks);
-	if(weapon.isDummy() || weapon.classId() == WeaponClass::unarmed)
-		if(int ranks = perkRank(*rpg, "Bonus HtH Attacks"); ranks > 0)
-			mult *= 1.0f + 0.15f * float(ranks);
 	// Critical hits are rolled when the attack hits (Actor::rollRetailCritical, retail tables in
 	// crit_table.h). Silent Death is applied in Actor::makeImpact. Difficulty: on impact.
 	return mult;
@@ -4453,7 +4451,9 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 				cost -= 1;
 			if(mode == AttackMode::burst && hasPerkName(*rpg, "Steady Arm"))
 				cost -= 1;
-		} else {
+		} else if(!is_thrown) {
+			// Retail bug C12 fixed: Bonus HtH Attacks, "your Hand-to-Hand attacks cost 1 AP
+			// less" (perk.txt); retail gave unarmed damage instead
 			if(hasPerkName(*rpg, "Bonus HtH Attacks"))
 				cost -= 1;
 		}
@@ -8890,9 +8890,10 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			// Ram (retail VehicleController 0x580830, combat_rules.h retailRamDamage): every
 			// unit the moving vehicle runs into, friend or foe, takes an attack by the driver:
-			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket. No armour:
-			// the vehicle's damage type is empty, so DT / DR read as 0 (retailRamDamage, sp16;
-			// FINDINGS R6.5: Pilot 150 does 6-9 to Stitch in leather, the raw roll). Squadmates
+			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket. Retail bug
+			// C13: the vehicle's damage type was empty, so DT / DR read as 0 (sp16; FINDINGS
+			// R6.5: Pilot 150 did 6-9 to Stitch in leather, the raw roll); fixed: Normal damage
+			// through the target's armour (Actor::onRetailRam). Squadmates
 			// take the full roll too (no friendly-fire scale: R6.5's target was a squadmate).
 			// A "large" unit is rammed only at >= Max Speed / 2; others at any speed. The
 			// vehicle itself takes nothing. FINDINGS R5.1: "critically hit ... smashing him to
@@ -8923,11 +8924,7 @@ void SinglePlayerMode::tick(double time_diff) {
 					float3 push_dir = other->pos() - m_vehicle.pos;
 					combat_text::noteCritical(driver->ref(), other->ref(), cr, 0);
 					driver->applyRetailCritical(*other, cr, push_dir);
-					{
-						Actor::DeliberateHitScope deliberate;
-						other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
-										0.0f, 1.0f);
-					}
+					other->onRetailRam(dmg, float3(), driver->ref());
 					rammed = true;
 				}
 				if(rammed)
@@ -9460,8 +9457,8 @@ void SinglePlayerMode::tick(double time_diff) {
 			// 10000 ms of game time, first at once): a unit with the Glowing One trait
 			// (actor+0xd80 = stats+0x133) gives every unit within 10 tiles (0x421360, radius
 			// 10.0) that does not glow itself (vfunc 0x360 0x56cec0: Glowing One or radiation
-			// >= 400) 2.0 rads via vfunc 0x5e0 (0x57b4c0). 0x57b4c0 scales the amount by
-			// 1 - trunc(radResist / 100), so resistance below 100 % does not help (quirk kept).
+			// >= 400) 2.0 rads via vfunc 0x5e0 (0x57b4c0), scaled by 1 - radResist / 100
+			// (retail bug C15 fixed: retail used trunc(radResist / 100)).
 			// No side, race or robot test.
 			if(hasTrait(rpg, "Glowing One")) {
 				rpg.glowing_aura_accum -= time_diff;

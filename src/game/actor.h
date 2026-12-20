@@ -164,6 +164,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		~DeliberateHitScope() { s_depth--; }
 		static int s_depth;
 	};
+	// A vehicle ram's damage (retailRamDamage) on this unit: a deliberate hit (full damage to
+	// squadmates), Normal damage through the unit's armour. Retail bug C13: retail read DT / DR
+	// under an empty damage-type name, so armour and Toughness never applied; fixed.
+	void onRetailRam(int damage, const float3 &force, EntityRef driver);
 
 	XmlNode save(XmlNode) const override;
 	void save(MemoryStream &) const override;

@@ -557,6 +557,15 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 			world.sendOrder(new EquipItemOrder(leather), ref);
 			step(120);
 			check(invp->armour() == leather, "leather armour (no requirement) goes on");
+			// Retail bug C13 fixed: a vehicle ram goes through the target's armour
+			if(invp->armour() == leather) {
+				int hp = actor->hitPoints();
+				actor->setHitPoints(hp + 100);
+				actor->onRetailRam(12, float3(), EntityRef());
+				int taken = hp + 100 - actor->hitPoints();
+				actor->setHitPoints(hp);
+				check(taken >= 0 && taken < 12, "a ram of 12 on leather armour does less (C13)");
+			}
 		}
 	}
 
@@ -638,6 +647,18 @@ static int testAi16KickAndFlags(World &world, Actor *actor, SinglePlayerMode &sp
 		  "kick AP from the kick proto's mode");
 	check(!(actor->retailAttackFlags(none, *target) & attack_bad_weapon),
 		  "kick: no flag 0x04");
+	// Retail bug C12 fixed: Bonus HtH Attacks = HtH attacks cost 1 AP less, no damage bonus
+	if(SoldierRPG *hth_rpg = sp.soldierRPGForEntity(actor->ref())) {
+		int kick_ap = sp.weaponAPCost(actor, AttackMode::kick, 0);
+		bool crit = false;
+		float dmg = sp.rpgDamageMultiplier(actor->ref(), inv.dummyWeapon(), 0.5f, crit);
+		hth_rpg->perks.push_back("Bonus HtH Attacks");
+		check(sp.weaponAPCost(actor, AttackMode::kick, 0) == max(2, kick_ap - 1),
+			  "Bonus HtH Attacks: kick costs 1 AP less (C12)");
+		check(sp.rpgDamageMultiplier(actor->ref(), inv.dummyWeapon(), 0.5f, crit) == dmg,
+			  "Bonus HtH Attacks: no unarmed damage bonus (C12)");
+		hth_rpg->perks.pop_back();
+	}
 	actor->addInjuries(Actor::injury_left_leg);
 	check(actor->retailCanAttackWith(false) == RetailUseReason::leg_broken,
 		  "kick with a crippled leg: Leg broken (CanUseItem kick slot)");
