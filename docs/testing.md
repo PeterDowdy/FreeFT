@@ -73,13 +73,16 @@ different `--port` for runs that overlap.
 | Chems, books and traps from a hand; armour put on and taken off mid-walk (the server's unit walks on, the client sees the armoured sprite; checked with `--verify`) | `./freeft_mp_stress --chems --clients 4 --respawn` |
 | Commanded target: bot00's soldier gets one attack command on a held enemy soldier; the server sets the commanded target, attacks it again with no further command (CTB AP permitting), and a move command clears it | `./freeft_mp_stress --commanded --clients 2 --ticks 1500 --churn 0 --verify` |
 | Sentry modes in MP (CTB): bot00's soldier stands next to a held enemy soldier; in Off (the MP default) it does not shoot, the Aggressive button's message makes the server's SentryAI shoot with no attack command, the client sees the mode in the server's state, and Off again takes | `./freeft_mp_stress --sentry-mp --clients 2 --ticks 1800 --churn 0 --verify` |
-| Overwatch in an MP turn-based game: on bot00's turn a soldier that walked (paying its own AP per step) is refused overwatch; a soldier with full AP arms it, its turn ends, and the client sees it armed; an enemy put next to it is shot for free and the shot disarms it | `./freeft_mp_stress --overwatch-mp --clients 2 --ticks 2400 --churn 0 --verify` |
-| MP turn-based fight (squad turns, each soldier's own AP) | `./freeft_mp_stress --squads --turn-based --clients 3 --ticks 2400 --churn 0 --verify` |
+| Overwatch in an MP turn-based game: on bot00's turn a soldier that walked (paying its own AP per step) is refused overwatch; a soldier with full AP arms it, its turn ends, and the client sees it armed; an enemy put next to it is shot for free and the shot disarms it. The turn timer makes sure bot00's squad gets a turn (the squads play in key order, not player order) | `./freeft_mp_stress --overwatch-mp --turn-time 8 --clients 2 --ticks 2400 --churn 0 --verify` |
+| MP turn-based fight in Squad mode (each squad's turn in key order, each soldier's own AP) | `./freeft_mp_stress --squads --turn-based --clients 3 --ticks 2400 --churn 0 --verify` |
+| MP turn-based fight in Individual mode, checked on the server every tick: one unit per group, the groups in key order (current PE x AP / max AP, highest first, equal keys in their last order), the active unit is the current group's, the next group follows in the list or the first one after the round's end, when every unit has its full AP again and its key is its PE; only the active unit has its turn. bot00 orders its other soldier to walk (refused) and the active one (paid per step), then ends the active soldier's turn: its leftover AP become its AC and the next group starts. The client sees the active unit, and the 3 s turn timer ends groups | `./freeft_mp_stress --squads --turn-based --individual --turn-time 3 --clients 3 --ticks 2400 --churn 0 --verify` |
+| Out-of-sync report in an Individual turn-based game | `./freeft_mp_stress --desync --turn-based --individual --turn-time 3 --clients 3 --ticks 2400 --churn 0 --verify` |
 | MP review sheet (Edit Char.): Level +, skill and perk points reach the server, a skill stops at retail's cap of 300, and Barter (raised on the sheet), all 18 skills, the tag skills and a creator portrait survive a `.chr` file and reach the server, and a premade's name plate is its locale name (`name_<Display Name>`). A second bot brings a creator-made Bruiser + Gifted human: the creator's limits hold, its current SPECIAL has the trait modifiers, base and current survive a `.chr` file, the server accepts it and refuses a tampered sheet | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
 
 `--hosted`, `--skills`, `--chems`, `--medic`, `--desync`, `--commanded`, `--sentry-mp`,
 `--overwatch-mp` and `--review-sheet` imply `--squads`; `--overwatch-mp` implies `--turn-based`
-(the server's turn-based option);
+(the server's turn-based option, Squad mode); `--individual` makes it Individual mode (with
+`--turn-based` or alone), and `--turn-time <s>` sets the turn time limit;
 `--review-sheet` turns Custom Characters on. The `--hosted` checks run with `--verify`, and the
 late-joiner check needs more than 2 clients. `--desync`, `--commanded`, `--sentry-mp` and `--overwatch-mp` need `--churn 0`,
 because a reconnect is a new player. The default map is `mission02.mod`.
@@ -114,8 +117,10 @@ for m in mission06.xml mission11.xml mission23.xml; do ./freeft_sp_test --npcs $
 ./freeft_mp_stress --chems --respawn --clients 4 --ticks 2400 --churn 0 --verify --port 29416
 ./freeft_mp_stress --commanded --clients 2 --ticks 1500 --churn 0 --verify --port 29417
 ./freeft_mp_stress --sentry-mp --clients 2 --ticks 1800 --churn 0 --verify --port 29418
-./freeft_mp_stress --overwatch-mp --clients 2 --ticks 2400 --churn 0 --verify --port 29419
+./freeft_mp_stress --overwatch-mp --turn-time 8 --clients 2 --ticks 2400 --churn 0 --verify --port 29419
 ./freeft_mp_stress --squads --turn-based --clients 3 --ticks 2400 --churn 0 --verify --port 29410
+./freeft_mp_stress --squads --turn-based --individual --turn-time 3 --clients 3 --ticks 2400 --churn 0 --verify --port 29420
+./freeft_mp_stress --desync --turn-based --individual --turn-time 3 --clients 3 --ticks 2400 --churn 0 --verify --port 29421
 ```
 
 The longest runs (`--all --tb 2 --ticks 1500`, `--endings all`) take several minutes each.

@@ -40,6 +40,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 | Area | Difference | Why |
 |---|---|---|
 | Multiplayer | FreeFT uses its own server-authoritative UDP protocol. Retail uses DirectPlay peer messaging, so this port cannot play against retail clients or servers. | Matching retail on the wire would need the DirectPlay protocol. Retail's out-of-sync report (0x632c90) is modelled. |
+| Multiplayer | Turn-based games: a soldier or squad that joins or respawns during the game gets its turn group at the next round's end, when the groups are re-sorted. With more than 16 groups, groups with equal keys keep their last order; retail's introsort (0x5106a0) may swap them. | How retail adds a respawned unit to its turn groups is not decoded, and the introsort's swap order depends on the memory layout of its group vector. Up to 16 groups (16 soldiers in Individual mode) the order is retail's. |
 | Lighting | The light shadow trace uses FreeFT's tile boxes and skips floor tiles. Retail traces through its world collision grid (0x6e73e0; LineSearch, callback 0x707110) using each object's collision shape and flags. | The converter does not have retail's per-object collision shapes. The results match the measured retail lighting. |
 | AI / navigation | A unit that does not fit its own navigation map at its spawn point uses the next smaller map (`World::naviMapAt`). Retail tests the unit's full box on its cell grid (0x55d660 -> 0x5346d0 / 0x5355c0 / 0x511370) and gives a unit with no free cell next to it no path at all. | FreeFT's navigation maps are a conversion, not retail's cell grid, so dropping the fallback would not match retail exactly. |
 
@@ -51,9 +52,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 ### Open at the time of writing
 
-| Area | Difference | Next step |
-|---|---|---|
-| Multiplayer | Turn-based option: retail's host can pick Individual (one unit at a time, world+0x427 = 1, each unit its own group) or Squad (world+0x427 = 2, a player's squad moves at once, 0x509480). This port has Squad only; its host option shows "Squad". The order of the sides comes from FreeFT's player order, not from retail's group sort (0x510a90, not decoded). | Decode 0x510a90 and 0x509700, then per-unit turns and an active-unit HUD for Individual. |
+None.
 
 ### FreeFT's own formats and tools
 
