@@ -105,8 +105,8 @@ float retailTauntChance(float base, double seconds_since_last, bool same_unit) {
 }
 
 int retailRadImpactPoints(int damage, int rad_resist) {
-	int amount = std::max(damage, 0);
-	return amount - amount * (rad_resist / 100);
+	float amount = float(std::max(damage, 0));
+	return int(amount * float(100 - std::clamp(rad_resist, 0, 100)) / 100.0f);
 }
 
 int retailRadChildHeal(int rads_added) { return rads_added > 0 ? int(0.2 * rads_added) : 0; }
@@ -220,7 +220,7 @@ RetailUseReason retailCanUseItem(const RetailUseParams &p) {
 		int st = p.strength;
 		if(p.weapon) {
 			st += 3 * p.weapon_handling;
-			if(p.bracing && p.standing && p.big_or_energy_skill)
+			if(p.bracing && p.standing && p.big_guns_skill)
 				st += 2;
 		}
 		if(st < p.min_strength)

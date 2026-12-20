@@ -224,6 +224,16 @@ int retailHitChance(const HitChanceParams &p) {
 								 p.max_range_tiles, p.radii_tiles);
 }
 
+int retailAttackerStatusHitPenalty(bool right_arm_crippled, bool left_arm_crippled, bool blind,
+								   bool winded_or_concussed) {
+	return (right_arm_crippled || left_arm_crippled ? 20 : 0) + (blind ? 50 : 0) +
+		   (winded_or_concussed ? 30 : 0);
+}
+
+bool retailCoverGate(float dx, float dy, float dz) {
+	return std::sqrt(dx * dx + dy * dy + dz * dz) >= 3.0f * world_units_per_retail_tile;
+}
+
 int retailHitGeometryModifier(const HitChanceParams &p) {
 	float d = retailHitDistance(p.distance, p.radii_tiles);
 	int mod = 0;
@@ -338,14 +348,15 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 	double p = has_driver ? double(pilot) * double(0.005f) + 0.5 : 1.0;
 	int k = running ? 2 : 1;
 	out_from = int(double(5 * k) * p);
-	out_to = int(p) * 10 * k;
+	// Retail bug C14: retail truncated p first (trunc(p) * 10 * k), so the bound was 0 below
+	// Pilot 100; fixed: trunc(10 * k * p), the same scaling as the first bound
+	out_to = int(double(10 * k) * p);
 }
 
 int retailRamDamage(int pilot, bool running, float u) {
 	int from = 0, to = 0;
 	retailVehicleRamRange(pilot, running, true, from, to);
-	// FMJ x1.0, crit x1; DT / DR are read under the keys "Thresh" / "Resist" (empty damage
-	// type), which 0x60dd70 does not know: 0, so the roll is the damage
+	// FMJ x1.0, crit x1; armour is applied by the target (Actor::onRetailRam, retail bug C13)
 	return retailDamageScale(retailDamageRoll(from, to, u), 1.0f);
 }
 

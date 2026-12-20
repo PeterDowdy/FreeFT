@@ -181,11 +181,13 @@ struct RetailDisarmParams {
 RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &, int d100_a, int d100_b,
 									 int *out_difficulty = nullptr);
 // Retail skill XP clamp (BOS.exe 0x824cf0 / 0x824cf4: 15 .. 150), used for disarm XP = D
-// Glowing One aura dose (BOS.exe 0x57cb90 -> 0x57b4c0 with 2.0): amount - amount *
-// trunc(radResist / 100), so only 100 % resistance or more changes it (quirk).
+// Glowing One aura dose (BOS.exe 0x57cb90 -> 0x57b4c0 with 2.0): trunc(amount - amount *
+// radResist / 100), resist clamped to [0, 100]. Retail bug C15: retail used
+// trunc(radResist / 100), so only 100 % resistance or more changed it; fixed.
 inline int retailGlowingAuraRads(int rad_resist) {
 	float amount = 2.0f;
-	return int(amount - amount * float(rad_resist / 100));
+	int resist = rad_resist < 0 ? 0 : rad_resist > 100 ? 100 : rad_resist;
+	return int(amount * float(100 - resist) / 100.0f);
 }
 inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
 // Disarm XP (0x5d0c22..0x5d0c6e): clamp(D, 15, 150) only when the disarm succeeded, D exceeds

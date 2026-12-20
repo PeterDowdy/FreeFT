@@ -26,8 +26,8 @@
 //   not it, else 0x615e80 (the full hit chance, incl. its fire-cone gate). An entity whose
 //   result flags are set (no line of fire, out of range, outside the cone, ...) is skipped.
 //   total = max(100, max(0, 100 - skill) + sum of chance(e))
-//   then in list order while rounds remain: c = min(chance, 70) (quirk: also caps the primary
-//   target); if c > 0: k = clamp(trunc(c * N / total + 0.5), 1, remaining), remaining -= k,
+//   then in list order while rounds remain: c = min(chance, 70) (retail bug C8: retail also
+//   capped the primary target; fixed: the aimed target keeps its full chance); if c > 0: k = clamp(trunc(c * N / total + 0.5), 1, remaining), remaining -= k,
 //   hits = number of k rolls with trunc(rand(0, 100)) < c. hits > 0: one damage bundle of
 //   `hits` rounds (0x613230 -> 0x612170: every round rolls its own damage, DT and DR apply per
 //   round; one critical roll for the bundle). Rounds left over hit nobody.
@@ -49,7 +49,7 @@ struct RetailRound {
 RetailSpread parseRetailSpread(const char *);
 
 // Fire cone (0x6161da / 0x617f11): angle between attacker->entity and attacker->aim point in
-// half turns (acos / pi). Quirk: a cosine below -1 gives 0 (not 1).
+// half turns (acos / pi). Retail bug C9: a cosine below -1 gave 0; fixed: 1 (pi).
 float retailFireConeAngle(float cos_angle);
 // Gate (0x617f24..0x61811a): Radial has none; others are out above 0.17 (30.6 degrees), and
 // anything but Cone / Spray is out above 0.12 (21.6 degrees). (A third 0.83 test for
@@ -62,7 +62,7 @@ float retailBurstSphereRadius(float weapon_range_tiles);
 // Bystander hit chance 0x617b90 (a living unit in a burst that is not the primary target).
 struct BystanderHitParams {
 	int skill = 0;				 // attacker weapon skill for the mode
-	int difficulty_modifier = 0; // retailDifficultyHitModifier, SUBTRACTED here (quirk)
+	int difficulty_modifier = 0; // retailDifficultyHitModifier (added, as in 0x615e80)
 	float distance = 0.0f;		 // attacker -> bystander, retail tiles (0x61bbc0)
 	float aim_distance = 0.0f;	 // attacker -> aim point, retail tiles
 	float angle = 0.0f;			 // retailFireConeAngle of the bystander
@@ -77,11 +77,13 @@ struct BystanderHitParams {
 	float height_above = 0.0f;	 // attacker y - aim point y, FreeFT units (4 per tile)
 	bool targeting_computer = false; // attacker trait (stats +0x13b)
 	bool vehicle_moving = false;	 // attacker rides a moving vehicle (+0x193, vfunc 0x374)
-	bool both_arms_crippled = false;
+	bool right_arm_crippled = false;
 	bool left_arm_crippled = false;
 	bool blind = false;
 	bool winded_or_concussed = false;
-	int night_vision = 0; // attacker Night Vision perk rank (stats +0x16d)
+	// Light factor L of 0x615e80 (retailLightFactor: light at the bystander + 0.2 per Night
+	// Vision rank, clamped to [0, 1]; 1 for a Night Scope / Glowing One)
+	float light = 1.0f;
 };
 
 // The cone term ([ebp-0x34], 0x618275): trunc(100 * (d > 2 ? (1 - a^2) * f : 1 - a)), with
@@ -91,21 +93,27 @@ int retailBystanderConeTerm(float angle, float distance, float aim_distance);
 // of the aim distance, or any bystander farther than twice the aim distance, is skipped
 // (flag 0x10).
 bool retailBystanderExcluded(float distance, float aim_distance, bool friendly, bool standing);
-// Sum of 0x617b90 clamped to [0, 40]. Compared with 0x615e80 (quirks kept): the difficulty
-// term, the attacker's status terms and darkness change sign; status is 80 for both arms
-// crippled else 20 for the left arm, +50 blind, +30 winded / concussed; darkness is
-// trunc((1 - min(1, 0.2 NV)) * 15) whatever the light (0x4f2e40 is called and discarded);
-// there is no range / Perception term (the cone term replaces it) and no stance bonus; a prone
-// bystander within 2 tiles is -20 (+20 in 0x615e80); Targeting Computer is +15 for anyone.
+// Sum of 0x617b90 clamped to [0, 40]. Retail bugs fixed to the signs of 0x615e80: the
+// difficulty term is added (C4); a prone bystander within 2 tiles is +20 (C5, retail -20);
+// the attacker's status terms are subtracted (C6): 80 for both arms crippled else 20 for
+// either arm (C2: retail read the left arm twice), 50 blind, 30 winded / concussed; darkness
+// trunc((1 - L) * 15) is subtracted with L the light factor of 0x615e80 (C7: retail discarded
+// the light from 0x4f2e40, used min(1, 0.2 NV) and added the term). Kept: there is no range /
+// Perception term (the cone term replaces it) and no stance bonus; Targeting Computer is +15
+// for anyone.
 int retailBystanderHitChance(const BystanderHitParams &);
 
 // 0x614c3c..0x6150b5. chances[i] < 0: skipped entity (flags set, not a living unit, attacker).
 // Returns the rounds hitting each entity; `random` returns [0, 1).
+// `primary`: index of the aimed living target in `chances` (-1: none); its chance is not
+// capped at 70 (retail bug C8 fixed).
 template <class Rand>
-vector<int> retailBurstHits(const vector<int> &chances, int rounds, int skill, Rand &&random);
+vector<int> retailBurstHits(const vector<int> &chances, int rounds, int skill, Rand &&random,
+							int primary = -1);
 int retailBurstTotal(const vector<int> &chances, int skill);
-// Rounds given to one entity: clamp(trunc(min(c, 70) * N / total + 0.5), 1, remaining).
-int retailBurstShare(int chance, int rounds, int total, int remaining);
+// Rounds given to one entity: clamp(trunc(min(c, 70) * N / total + 0.5), 1, remaining);
+// `capped` false (the primary target): c itself.
+int retailBurstShare(int chance, int rounds, int total, int remaining, bool capped = true);
 
 // Friendly-fire skip of Cone 0x615100 / Radial 0x6157b0 / the Spray chance 0x619610: a
 // friendly (relation > 0) unit that is not standing (vfunc 0x3a4) is skipped while its squared
@@ -125,15 +133,17 @@ inline int retailSprayChance(int full_chance) { return full_chance < 70 ? full_c
 float retailConeDamageMultiplier(float distance_tiles, float range_tiles);
 
 template <class Rand>
-vector<int> retailBurstHits(const vector<int> &chances, int rounds, int skill, Rand &&random) {
+vector<int> retailBurstHits(const vector<int> &chances, int rounds, int skill, Rand &&random,
+							int primary) {
 	vector<int> hits(chances.size(), 0);
 	int total = retailBurstTotal(chances, skill);
 	int remaining = rounds;
 	for(size_t i = 0; i < chances.size() && remaining > 0; i++) {
 		if(chances[i] <= 0)
 			continue;
-		int c = chances[i] < 70 ? chances[i] : 70;
-		int k = retailBurstShare(chances[i], rounds, total, remaining);
+		bool capped = int(i) != primary;
+		int c = capped && chances[i] > 70 ? 70 : chances[i];
+		int k = retailBurstShare(chances[i], rounds, total, remaining, capped);
 		remaining -= k;
 		for(int r = 0; r < k; r++)
 			if(c - int(random() * 100.0f) > 0)

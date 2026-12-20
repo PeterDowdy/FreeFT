@@ -454,6 +454,12 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	onImpact(damage_type, damage, force, source, 0.0f, 0.0f);
 }
 
+void Actor::onRetailRam(int damage, const float3 &force, EntityRef driver) {
+	DeliberateHitScope deliberate;
+	// FreeFT bludgeoning = retail Normal (normalThresh / normalResist); FMJ armour mult 1.0
+	onImpact(DamageType::bludgeoning, float(damage), force, driver, 0.0f, 0.0f);
+}
+
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
 	// Burrowed actors come out when hit. Deactivated ones (retail move state "Deactivate",
@@ -1713,7 +1719,11 @@ void Actor::fillRetailHitGeometry(HitChanceParams &p, const Entity *target,
 		p.line_objects = count;
 	}
 
-	if(target_unit && std::abs(self.pos().x - target->pos().x) >= 3.0f * world_units_per_retail_tile) {
+	// Cover gate (0x616dfe): attacker -> target distance >= 3 tiles. Retail bug C10: the y / z
+	// deltas were read from slots holding ints, as float bit patterns (about 0), so only the x
+	// separation counted; fixed: the full distance, as the code evidently computes.
+	float3 cover_delta = target->pos() - self.pos();
+	if(target_unit && retailCoverGate(cover_delta.x, cover_delta.y, cover_delta.z)) {
 		// 4 rays to the target's sides at 1/3 and 2/3 of its height
 		float3 dir = target->pos() - self.pos();
 		float3 side = normalize(float3(-dir.z, 0.0f, dir.x));

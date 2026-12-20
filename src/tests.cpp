@@ -413,9 +413,10 @@ void testCritAndFumbleTables() {
 	// (double damage)
 	CritResult multi = rollRetailCrit(CritTable::general, RetailLoc::torso, 100, half);
 	CHECK(multi.multiple && multi.knockdown && multi.double_damage && !multi.bypass_armour);
-	// HtH column walk (0x61C6C0): melee table, location none reads {15, 25, 20, ...}
+	// HtH walk (retail bug C1 fixed): melee table, location none reads its row
+	// {15, 0, 30, 10, 20, 20, 5, 5, 0} (retail's column walk read {15, 25, 20, ...})
 	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 10, half).bypass_armour);
-	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 20, half).double_damage);
+	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 20, half).knockdown);
 
 	// Effect roll
 	CHECK(retailCritEffectRoll(9, false, false, zero) == 1);
@@ -2786,9 +2787,16 @@ static void testSave9SaveHeader() {
 
 static void testLast10RetailTerms() {
 	printf("testLast10RetailTerms\n");
-	// Glowing One aura dose 0x57b4c0: 2 - 2 * trunc(radResist / 100)
-	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(99) == 2);
-	CHECK(retailGlowingAuraRads(100) == 0 && retailGlowingAuraRads(250) == -2);
+	// Glowing One aura dose 0x57b4c0, retail bug C15 fixed: trunc(2 - 2 * radResist / 100)
+	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(49) == 1);
+	CHECK(retailGlowingAuraRads(50) == 1 && retailGlowingAuraRads(99) == 0);
+	CHECK(retailGlowingAuraRads(100) == 0 && retailGlowingAuraRads(250) == 0);
+	// Cover gate 0x616dfe, retail bug C10 fixed: the full distance >= 3 tiles counts (retail:
+	// only |dx|)
+	CHECK(retailCoverGate(12.0f, 0.0f, 0.0f));
+	CHECK(retailCoverGate(0.0f, 0.0f, 12.0f));
+	CHECK(retailCoverGate(-8.0f, 0.0f, 9.0f));
+	CHECK(!retailCoverGate(8.0f, 0.0f, 8.0f));
 	// Hit geometry terms of 0x615e80
 	HitChanceParams p;
 	p.distance = 20.0f * world_units_per_retail_tile; // d = 30: no close-range terms
@@ -2906,7 +2914,10 @@ static void testRules9BinaryAnswers() {
 	CHECK_NEAR(retailTauntChance(0.4f, 4.0, true), 0.1f, 1e-5f);
 	CHECK(retailTauntChance(0.2f, 100.0, false) == 1.0f);
 	// Radiation 0x57b4c0 / Rad Child 0x57b630 / Rabid 0x54daec
-	CHECK(retailRadImpactPoints(30, 99) == 30 && retailRadImpactPoints(30, 100) == 0);
+	// retail bug C15 fixed: resistance below 100 % reduces the rads
+	CHECK(retailRadImpactPoints(30, 0) == 30 && retailRadImpactPoints(30, 50) == 15);
+	CHECK(retailRadImpactPoints(30, 99) == 0 && retailRadImpactPoints(30, 100) == 0);
+	CHECK(retailRadImpactPoints(30, 20) == 24 && retailRadImpactPoints(30, 250) == 0);
 	CHECK(retailRadChildHeal(50) == 10 && retailRadChildHeal(4) == 0 && retailRadChildHeal(-5) == 0);
 	CHECK_NEAR(retailRabidKillAP(12), 6.0f, 1e-5f);
 	CHECK_NEAR(retailRabidKillAP(1), 2.0f + 1.0f / 3.0f, 1e-5f);
@@ -3179,11 +3190,12 @@ static void testAi10DemeanourBodies() {
 	g_passed++; printf("  PASS\n"); }
 static void testBurst9RetailBurstRules() {
 	printf("testBurst9RetailBurstRules\n");
-	// Fire cone angle in half turns (acos / pi), quirk: cos < -1 -> 0
+	// Fire cone angle in half turns (acos / pi); retail bug C9 fixed: cos < -1 -> 1 (behind)
 	CHECK_NEAR(retailFireConeAngle(1.0f), 0.0f, 1e-6f);
 	CHECK_NEAR(retailFireConeAngle(0.0f), 0.5f, 1e-6f);
 	CHECK_NEAR(retailFireConeAngle(-1.0f), 1.0f, 1e-6f);
-	CHECK_NEAR(retailFireConeAngle(-1.5f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.0000001f), 1.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(1.0000001f), 0.0f, 1e-6f);
 	CHECK_NEAR(retailFireConeAngle(std::cos(0.12f * 3.14159265f)), 0.12f, 1e-4f);
 	// Gates: Burst 0.12, Cone / Spray 0.17, Radial none, others 0.12
 	CHECK(retailInFireCone(RetailSpread::burst, 0.119f));
@@ -3211,43 +3223,57 @@ static void testBurst9RetailBurstRules() {
 	CHECK(retailBystanderExcluded(16.5f, 8.0f, false, true));
 	CHECK(!retailBystanderExcluded(15.0f, 8.0f, false, true));
 
-	// Bystander chance 0x617b90, clamped to [0, 40]
+	// Bystander chance 0x617b90, clamped to [0, 40]; retail bugs C2, C4-C7 fixed (the signs
+	// of 0x615e80)
 	BystanderHitParams p;
 	p.skill = 50;
 	p.distance = 3.0f; // close bonus (1 - 3/6) * 30 = 15
 	p.aim_distance = 8.0f;
 	p.target_ac = 50;
-	// 15 - 50 (AC) - 50 (100 - skill) + 15 (darkness) + 100 (cone) = 30
-	CHECK(retailBystanderHitChance(p) == 30);
-	p.difficulty_modifier = 10; // subtracted (quirk)
-	CHECK(retailBystanderHitChance(p) == 20);
-	p.night_vision = 5; // darkness 0
-	CHECK(retailBystanderHitChance(p) == 5);
-	p.blind = true; // +50 (quirk: added)
-	CHECK(retailBystanderHitChance(p) == 40);
+	// 15 - 50 (AC) - 50 (100 - skill) - 0 (darkness, full light) + 100 (cone) = 15
+	CHECK(retailBystanderHitChance(p) == 15);
+	p.difficulty_modifier = 10; // C4: added (retail subtracted it)
+	CHECK(retailBystanderHitChance(p) == 25);
+	p.light = 0.0f; // C7: darkness 15 subtracted (retail added it whatever the light)
+	CHECK(retailBystanderHitChance(p) == 10);
+	p.light = 0.5f; // trunc(0.5 * 15) = 7
+	CHECK(retailBystanderHitChance(p) == 18);
+	p.light = 1.0f;
+	p.blind = true; // C6: -50 (retail added it)
+	CHECK(retailBystanderHitChance(p) == 0);
 	p.blind = false;
 	p.cover_rays_blocked = 4; // -30 at 3 tiles or more
 	CHECK(retailBystanderHitChance(p) == 0);
-	p.cover_rays_blocked = 0;
 	p.distance = 2.5f; // cover rays ignored inside 3 tiles; close bonus 17; cone 100 (1 - 0) * 1
-	p.cover_rays_blocked = 4;
-	CHECK(retailBystanderHitChance(p) == 7);
+	CHECK(retailBystanderHitChance(p) == 27);
 	p.prone = true; // within 2 tiles only
-	CHECK(retailBystanderHitChance(p) == 7);
-	p.distance = 1.5f; // close 22, prone -20, cone 100 (1 - a)
-	CHECK(retailBystanderHitChance(p) == 0);
+	CHECK(retailBystanderHitChance(p) == 27);
+	p.distance = 1.5f; // close 22, cone 100 (1 - a)
+	p.target_ac = 70;
+	p.prone = false;
+	CHECK(retailBystanderHitChance(p) == 12);
+	p.prone = true; // C5: +20 (retail -20)
+	CHECK(retailBystanderHitChance(p) == 32);
 	p = BystanderHitParams();
 	p.skill = 100;
-	p.distance = 3.0f;
+	p.distance = 10.0f; // no close bonus; cone 100 * (10 - 8) / 8 = 25
 	p.aim_distance = 8.0f;
-	p.target_ac = 200;
-	p.both_arms_crippled = true;
-	p.left_arm_crippled = true; // both arms 80, not 100
-	p.targeting_computer = true;
-	// 15 - 200 + 80 + 15 + 15 + 100 = 25
-	CHECK(retailBystanderHitChance(p) == 25);
+	p.targeting_computer = true; // +15
+	CHECK(retailBystanderHitChance(p) == 40);
+	p.right_arm_crippled = true; // C2: either arm -20 (retail read the left arm twice)
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.right_arm_crippled = false;
+	p.left_arm_crippled = true;
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.right_arm_crippled = true; // both arms -80
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.right_arm_crippled = false;
+	p.winded_or_concussed = true; // -20 - 30
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.winded_or_concussed = false;
+	p.large = true; // +15
+	CHECK(retailBystanderHitChance(p) == 35);
 	p.height_above = 50.0f; // +30 max
-	p.large = true;			// +15
 	CHECK(retailBystanderHitChance(p) == 40);
 
 	// Round distribution 0x614ac0
@@ -3260,9 +3286,17 @@ static void testBurst9RetailBurstRules() {
 	CHECK(hits == (vector<int>{5, 2, 0, 2}));
 	hits = retailBurstHits(chances, 10, 80, never);
 	CHECK(hits == (vector<int>{0, 0, 0, 0}));
-	// 70 cap per round, also for the primary target
+	// 70 cap per round for the other units; retail bug C8 fixed: not for the primary target
 	hits = retailBurstHits({95, 95}, 10, 100, always);
 	CHECK(hits == (vector<int>{4, 4}));
+	// primary 95: k = trunc(95 * 10 / 190 + 0.5) = 5; the other 70: trunc(700 / 190 + 0.5) = 4
+	hits = retailBurstHits({95, 95}, 10, 100, always, 0);
+	CHECK(hits == (vector<int>{5, 4}));
+	CHECK(retailBurstShare(95, 10, 190, 10, false) == 5);
+	CHECK(retailBurstShare(95, 10, 190, 10) == 4);
+	auto at90 = []() { return 0.9f; }; // trunc(90) < 95 hits, < 70 misses
+	hits = retailBurstHits({95, 95}, 10, 100, at90, 1);
+	CHECK(hits == (vector<int>{0, 5}));
 	// At least one round, at most the rounds left
 	CHECK(retailBurstShare(1, 5, 101, 5) == 1);
 	hits = retailBurstHits({70, 70}, 3, 100, always);
@@ -3907,16 +3941,22 @@ static void testVeh12RetailDamageRamPlacement() {
 	CHECK(retailCriticalFailureChance(1, true, false, false) == 8);
 	CHECK(retailCriticalFailureChance(10, false, true, false) == 5);
 	CHECK(retailCriticalFailureChance(1, true, false, true) == 0);
-	// Ram 0x589460 / 0x589510: p = 0.5 + 0.005 Pilot (x87), k = 2 running
+	// Ram 0x589460 / 0x589510: p = 0.5 + 0.005 Pilot (x87), k = 2 running; retail bug C14
+	// fixed: the second bound is trunc(10 k p) (retail trunc(p) 10 k: 0 below Pilot 100)
 	int from = 0, to = 0;
 	retailVehicleRamRange(0, false, true, from, to);
-	CHECK(from == 2 && to == 0);
+	CHECK(from == 2 && to == 5);
+	retailVehicleRamRange(30, false, true, from, to);
+	CHECK(from == 3 && to == 6);
 	retailVehicleRamRange(100, false, true, from, to);
-	CHECK(from == 4 && to == 0); // 0.99999999: trunc 0
+	CHECK(from == 4 && to == 9); // 0.99999999
 	retailVehicleRamRange(101, false, true, from, to);
 	CHECK(from == 5 && to == 10);
+	retailVehicleRamRange(150, false, true, from, to);
+	CHECK(from == 6 && to == 12);
 	retailVehicleRamRange(0, true, true, from, to);
-	CHECK(from == 5 && to == 0);
+	CHECK(from == 5 && to == 10);
+	CHECK(retailRamDamage(0, false, 0.0f) == 2 && retailRamDamage(0, false, 0.99999f) == 4);
 	retailVehicleRamRange(0, false, false, from, to);
 	CHECK(from == 5 && to == 10);
 	// Bunker arrival (R5.1): APC spawn + (-1.75, -0.25), Buggy (-2.0, +0.5) retail (x, z)
@@ -4255,10 +4295,13 @@ static void testAi14AlignmentCanUse() {
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
 		p.weapon_handling = 0;
 		p.bracing = true;
-		p.big_or_energy_skill = true;
+		p.big_guns_skill = true;
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements); // not standing
 		p.standing = true;
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.big_guns_skill = false; // retail bug C16 fixed: no Bracing for energy weapons
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
+		p.big_guns_skill = true;
 		p.weapon = false; // the perk bonuses are weapon-only
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
 		p.weapon = true;
@@ -4343,11 +4386,12 @@ static void testMisc13TraceRamPlacementScience() {
 		CHECK(grid.trace(inside, -1, 1).first == id2);
 	}
 
-	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ x1.0, no armour (sp16: empty damage type)
+	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ x1.0 (armour: Actor::onRetailRam, C13)
 	{
-		// Pilot 40 walking: p = 0.7, roll from trunc(3.5) = 3 down to 0
+		// Pilot 40 walking: p = 0.7, roll from trunc(3.5) = 3 to trunc(7) = 7 (retail bug C14
+		// fixed; retail rolled 3 down to 0)
 		CHECK(retailRamDamage(40, false, 0.0f) == 3);
-		CHECK(retailRamDamage(40, false, 0.5f) == 1);
+		CHECK(retailRamDamage(40, false, 0.5f) == 4);
 	}
 
 	// 0x4f6720 slots: hexagon of 1.5; slot 3 = (-1.5, 0) retail = FreeFT (0, 6); the first
@@ -4420,7 +4464,7 @@ static void testItems14RetailUseChecks() {
 		p.strength = 10;
 		p.min_strength = 75; // diablo_plate
 		p.weapon_handling = 3;
-		p.bracing = p.standing = p.big_or_energy_skill = true;
+		p.bracing = p.standing = p.big_guns_skill = true;
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
 		p.min_strength = 0; // every other retail armour
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
@@ -4762,8 +4806,8 @@ static void testAi16SentryKickFlags() {
 	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f, 10.0f));
 	g_passed++; printf("  PASS\n"); }
 
-// sp16: retail6 measurements. Ram (FINDINGS R6.5, n 95) = the raw Pilot roll, no armour (the
-// vehicle's damage type is empty, so 0x60dd70 reads Thresh / Resist 0); hand moves 2 AP.
+// sp16: retail6 measurements. Ram (FINDINGS R6.5, n 95) = the raw Pilot roll (retail bugs C13 /
+// C14: no armour, and a collapsed upper bound; both fixed); hand moves 2 AP.
 void testSp16RamHandsPlacement() {
 	printf("testSp16RamHandsPlacement\n");
 	auto support = [](int pilot) {
@@ -4778,30 +4822,23 @@ void testSp16RamHandsPlacement() {
 			sum += retailRamDamage(pilot, false, float(i) * 3.0518e-5f);
 		return sum / 32768.0;
 	};
-	// Pilot 0 standing: retail 0 x5, 1 x5 (a 2 only at u = 0)
-	auto s0 = support(0);
-	CHECK(s0.count(0) && s0.count(1) && *s0.rbegin() <= 2);
-	CHECK(std::abs(mean(0) - 0.5) < 0.01);
-	// Pilot 30: retail 0-2 in every stance (standing 12/10/8, crouched 3/3/9, prone 7/6/2)
-	auto s30 = support(30);
-	CHECK(s30.count(0) && s30.count(1) && s30.count(2) && *s30.rbegin() <= 3);
-	CHECK(std::abs(mean(30) - 1.0) < 0.01); // retail pooled n 60: 0.95
-	// Pilot 90: retail 0-3
-	auto s90 = support(90);
-	CHECK(s90.count(0) && s90.count(3) && *s90.rbegin() <= 4);
-	// Pilot 150: retail 6-9 (6 x3, 7 x3, 8 x2, 9 x7); armour would have given 3-5
-	auto s150 = support(150);
-	CHECK(*s150.begin() == 6 && *s150.rbegin() == 9);
-	CHECK(std::abs(mean(150) - 7.5) < 0.01); // retail 7.87 (n 15)
-	// Every retail sample lies in the model's support
-	const int retail[][3] = {{0, 0, 1}, {30, 0, 2}, {90, 0, 3}, {150, 6, 9}};
-	for(auto &r : retail) {
-		auto s = support(r[0]);
-		for(int d = r[1]; d <= r[2]; d++)
-			CHECK(s.count(d));
-	}
-	// Running doubles the first bound: Pilot 0 running rolls 5 .. 0
-	CHECK(retailRamDamage(0, true, 0.0f) == 5);
+	// Retail bug C14 fixed: draw(trunc(5 p), trunc(10 p)), p = 0.5 + 0.005 Pilot. Retail
+	// (R6.5) measured the collapsed roll: Pilot 0 0-1, 30 0-2, 90 0-3, 150 6-9.
+	auto s0 = support(0); // 2 .. 5 (the upper bound is (almost) never rolled)
+	CHECK(*s0.begin() == 2 && *s0.rbegin() <= 5 && s0.count(4));
+	CHECK(std::abs(mean(0) - 3.0) < 0.01);
+	auto s30 = support(30); // 3 .. 6
+	CHECK(*s30.begin() == 3 && s30.count(5) && *s30.rbegin() <= 6);
+	CHECK(std::abs(mean(30) - 4.0) < 0.01);
+	auto s90 = support(90); // 4 .. 9
+	CHECK(*s90.begin() == 4 && s90.count(8) && *s90.rbegin() <= 9);
+	auto s150 = support(150); // 6 .. 12
+	CHECK(*s150.begin() == 6 && s150.count(11) && *s150.rbegin() <= 12);
+	CHECK(std::abs(mean(150) - 8.5) < 0.01);
+	// Damage grows with Pilot at every level (retail: flat until Pilot 100)
+	CHECK(mean(30) > mean(0) && mean(90) > mean(30) && mean(150) > mean(90));
+	// Running doubles both bounds: Pilot 0 running rolls 5 .. 10
+	CHECK(retailRamDamage(0, true, 0.0f) == 5 && retailRamDamage(0, true, 0.99999f) == 9);
 
 	// Hand <-> backpack moves: 2 AP both ways (R6.1), Quick Pockets halves it
 	SoldierRPG rpg;
@@ -5153,8 +5190,9 @@ static void testBlk2LadderLandings() {
 	CHECK(std::abs(aiDecayFactor(0) - 0.2f) < 1e-5f);
 	CHECK(std::abs(aiDecayFactor(5) - 1.0f) < 1e-5f);
 	CHECK(std::abs(aiDecayFactor(10) - 1.4f) < 1e-5f);
-	// NPC radiation: Glowing One aura dose 2 rads x (1 - trunc(resist / 100)) (0x57cb90)
-	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(99) == 2);
+	// NPC radiation: Glowing One aura dose 2 rads x (1 - resist / 100) (0x57cb90; retail bug
+	// C15 fixed, retail used trunc(resist / 100))
+	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(60) == 0);
 	CHECK(retailGlowingAuraRads(100) == 0);
 	g_passed++; printf("  PASS\n"); }
 
@@ -7066,6 +7104,18 @@ static void testBugfixAiKickTauntsWaypoints() {
 	g_passed++;
 	printf("  PASS\n");
 }
+// Retail bug C2 (bugfix line): the attacker's crippled-arm hit term of 0x615e80 counts either
+// arm (retail tested the left arm twice)
+static void testBugfixCombatStatusPenalty() {
+	printf("testBugfixCombatStatusPenalty\n");
+	CHECK(retailAttackerStatusHitPenalty(false, false, false, false) == 0);
+	CHECK(retailAttackerStatusHitPenalty(true, false, false, false) == 20);
+	CHECK(retailAttackerStatusHitPenalty(false, true, false, false) == 20);
+	CHECK(retailAttackerStatusHitPenalty(true, true, false, false) == 20);
+	CHECK(retailAttackerStatusHitPenalty(false, false, true, false) == 50);
+	CHECK(retailAttackerStatusHitPenalty(false, false, false, true) == 30);
+	CHECK(retailAttackerStatusHitPenalty(true, false, true, true) == 100);
+	g_passed++; printf("  PASS\n"); }
 
 int main() {
 	printf("Running FreeFT unit tests...\n");
@@ -7189,6 +7239,7 @@ int main() {
 	testMp30IndividualTurnGroups();
 	testBugfixAiAttackAndSentry();
 	testBugfixAiKickTauntsWaypoints();
+	testBugfixCombatStatusPenalty();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

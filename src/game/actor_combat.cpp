@@ -437,8 +437,9 @@ int Actor::statusHitModifier(bool as_target) const {
 	// BOS.exe 0x615e80 (0x61794a..0x6179e2), status vfuncs of the unit (vtable 0x80c1d0):
 	// 0x42c/0x430 crippled right/left leg, 0x434/0x438 right/left arm, 0x43c blind,
 	// 0x440 winded, 0x444 immobile, 0x448 concussed.
-	// Attacker: -20 for a crippled LEFT arm (retail tests 0x438 twice, so the right arm does
-	// not count; quirk kept), -50 blind, -30 winded or concussed.
+	// Attacker: -20 for a crippled arm, -50 blind, -30 winded or concussed. Retail bug C2:
+	// 0x615e80 tested the left arm (0x438) twice, so a crippled right arm gave no penalty;
+	// fixed: either arm (0x434 or 0x438), as the bystander hit 0x617b90 tests both arms.
 	// Target: +40 immobile, else +20 for a crippled leg; +10 winded or concussed.
 	// Stunned is not a term. A Rabid unit's getters report no injury (combat10).
 	int bits = effectiveInjuries();
@@ -452,13 +453,9 @@ int Actor::statusHitModifier(bool as_target) const {
 			mod += 10;
 		return mod;
 	}
-	if(bits & injury_left_arm)
-		mod += 20;
-	if(bits & injury_blinded)
-		mod += 50;
-	if(bits & (injury_winded_any | injury_concussed))
-		mod += 30;
-	return -mod;
+	return -retailAttackerStatusHitPenalty(bits & injury_right_arm, bits & injury_left_arm,
+										   bits & injury_blinded,
+										   bits & (injury_winded_any | injury_concussed));
 }
 
 bool Actor::rollRetailCriticalFailure(const Actor *target) {
@@ -717,8 +714,9 @@ RetailUseReason Actor::retailCanUse(const Item &item, int slot, Maybe<AttackMode
 			const WeaponMode *wmode = mode ? weapon.proto().findMode(*mode) : nullptr;
 			if(!wmode && !weapon.proto().modes.empty())
 				wmode = &weapon.proto().modes.front();
-			p.big_or_energy_skill =
-				wmode && (wmode->skill == "bigGuns" || wmode->skill == "energyWeapons");
+			// Retail bug C16: retail also gave Bracing to energyWeapons modes; fixed: Big Guns
+			// only ("+2 ST for the purpose of firing large guns", perk.txt)
+			p.big_guns_skill = wmode && wmode->skill == "bigGuns";
 			p.standing = m_stance == Stance::stand;
 			if(const SoldierRPG *rpg = combatSheet()) {
 				p.strength = rpg->str;
