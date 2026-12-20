@@ -2381,8 +2381,9 @@ int testArrivals(const string &map_name, bool verbose) {
 		int seats = string(vehicle) == "Buggy" ? 2 : 3;
 		float3 vs = slot(k);
 		float vd = distance(float2(veh.pos.xz()), float2(vs.xz()));
+		// retail bug E4 fixed: the vehicle may keep its slot cell (retail: never, ring 1 first)
 		check(veh.active && riders == min(seats, k) && int(veh.passenger_pcs.size()) == riders &&
-				  vd > 0.5f && vd < 48.0f && facesAway(veh.pos, veh.dir_angle),
+				  vd < 48.0f && facesAway(veh.pos, veh.dir_angle),
 			  format("% arrives with % inside at slot % + ring search (% off), % on foot", vehicle,
 					 riders, k, vd, walkers));
 		// FreeFT no longer parks the squad's vehicle as a zone near the spawn
