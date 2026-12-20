@@ -658,10 +658,36 @@ void reportDamage(const Actor *attacker, const Actor *target, int damage, int ai
 			popup(target->ref(), text(s_location_popups[loc], s_popup_fallback[loc]));
 	}
 
-	// Retail raises no damage / hit-location taunts (0x52ac10 events 4..10 have no caller); after
-	// an attack that did damage the attacker may taunt (0x54e101)
+	// After an attack that did damage the attacker may taunt (0x54e101)
 	if(damage > 0 && attacker != target)
 		bark(attacker, "Attack", RetailTaunt::attack);
+	// Retail bug A20: 0x52ac10's Damage and hit-location events (4..10) had no caller; fixed:
+	// the target raises its hit location, else Damage
+	if(damage > 0 && attacker != target && !target->isDead()) {
+		auto event = damageTaunt(zone != 0 ? retailLocation(zone) : 0);
+		bark(target, event.first, event.second);
+	}
+}
+
+std::pair<const char *, RetailTaunt> damageTaunt(int location) {
+	using T = RetailTaunt;
+	switch(location) {
+	case 1:
+		return {"Torso", T::torso};
+	case 2:
+		return {"Head", T::head};
+	case 3:
+		return {"Eyes", T::eyes};
+	case 4:
+	case 5:
+		return {"Arm", T::arm};
+	case 6:
+		return {"Groin", T::groin};
+	case 7:
+	case 8:
+		return {"Leg", T::leg};
+	}
+	return {"Damage", T::damage};
 }
 
 void reportMiss(const Actor *attacker, const Actor *target) {

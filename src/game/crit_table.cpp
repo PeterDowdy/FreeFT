@@ -14,7 +14,8 @@ namespace {
 	// 0x8A6C54: general table, 0x8A6CA8: HtH table (vtable+0xCC false: melee),
 	// 0x8A6CFC: HtH table (vtable+0xCC true: unarmed). Each is 9 locations x 9 effects + 3 pad
 	// bytes. The bytes after the last table (other data, then the string "Invalid Body
-	// Location...") are kept because the retail HtH column walk can read past its table.
+	// Location...") are kept from the retail-parity port (retail bug C1: its HtH column walk
+	// read past the table); the fixed row walk stays inside the tables.
 	const unsigned char s_bos_crit_bytes[] = {
 	30, 20, 25, 13, 0, 0, 9, 0, 0, 25, 25, 30, 13, 0, 0, 5, 0, 0,
 	25, 25, 13, 15, 0, 0, 18, 0, 1, 20, 30, 5, 28, 0, 0, 15, 0, 1,
@@ -85,14 +86,15 @@ namespace {
 	}
 
 	// One pass of 0x61C550 / 0x61C6C0 (recursive in the "multiple" case).
+	// Retail bug C1: the HtH walk 0x61C6C0 stepped 9 bytes per effect (row location + k,
+	// column 0); fixed: every table walks across its location row, as 0x61C550 does.
 	void walkTable(CritTable table, int loc, int roll, const CritRandom &rnd, CritResult &out,
 				   int depth) {
 		int base = tableOffset(table);
-		bool column_walk = table != CritTable::general;
 		for(int guard = 0; guard < 4; guard++) {
 			int total = 0, k = 0;
 			for(; k < effect_count; k++) {
-				int offset = column_walk ? base + 9 * (loc + k) : base + 9 * loc + k;
+				int offset = base + 9 * loc + k;
 				total += byteAt(offset);
 				if(roll < total)
 					break;

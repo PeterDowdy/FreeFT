@@ -61,6 +61,7 @@
 #include "net/server.h"
 #include "sys/retail_keys.h"
 #include "game/combat_text.h"
+#include "game/brain.h"
 
 #include <cmath>
 #include "game/retail_prefabs.h"
@@ -412,9 +413,10 @@ void testCritAndFumbleTables() {
 	// (double damage)
 	CritResult multi = rollRetailCrit(CritTable::general, RetailLoc::torso, 100, half);
 	CHECK(multi.multiple && multi.knockdown && multi.double_damage && !multi.bypass_armour);
-	// HtH column walk (0x61C6C0): melee table, location none reads {15, 25, 20, ...}
+	// HtH walk (retail bug C1 fixed): melee table, location none reads its row
+	// {15, 0, 30, 10, 20, 20, 5, 5, 0} (retail's column walk read {15, 25, 20, ...})
 	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 10, half).bypass_armour);
-	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 20, half).double_damage);
+	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 20, half).knockdown);
 
 	// Effect roll
 	CHECK(retailCritEffectRoll(9, false, false, zero) == 1);
@@ -2380,11 +2382,11 @@ static void testWorld7WorldMapAndVehicles() {
 	CHECK(retailSpecialRoll(specials, 5, 1.0f, true) == 3);		 // Explorer: 6 > 5
 	CHECK(retailSpecialRoll(specials, 6, 1.0f, true) == -1);
 	CHECK(retailSpecialRoll({}, 0, 1.0f, true) == -1);
-	// Landscape pick (0x6bab20): r == 0 picks index 0 whatever the weights (quirk)
+	// Landscape pick (0x6bab20; retail bug W3 fixed): first running sum > r, only listed ones
 	vector<Pair<int>> lands = {{4, 10}, {7, 30}};
-	CHECK(retailLandscapePick(lands, 42, 0) == 0);
-	CHECK(retailLandscapePick(lands, 42, 5) == 4);
-	CHECK(retailLandscapePick(lands, 42, 10) == 4);
+	CHECK(retailLandscapePick(lands, 42, 0) == 4);
+	CHECK(retailLandscapePick(lands, 42, 9) == 4);
+	CHECK(retailLandscapePick(lands, 42, 10) == 7);
 	CHECK(retailLandscapePick(lands, 42, 11) == 7);
 	// Forces: r = rand15 % sumW, first running sum > r
 	vector<Pair<int>> forces = {{0, 50}, {9, 50}};
@@ -2793,9 +2795,16 @@ static void testSave9SaveHeader() {
 
 static void testLast10RetailTerms() {
 	printf("testLast10RetailTerms\n");
-	// Glowing One aura dose 0x57b4c0: 2 - 2 * trunc(radResist / 100)
-	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(99) == 2);
-	CHECK(retailGlowingAuraRads(100) == 0 && retailGlowingAuraRads(250) == -2);
+	// Glowing One aura dose 0x57b4c0, retail bug C15 fixed: trunc(2 - 2 * radResist / 100)
+	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(49) == 1);
+	CHECK(retailGlowingAuraRads(50) == 1 && retailGlowingAuraRads(99) == 0);
+	CHECK(retailGlowingAuraRads(100) == 0 && retailGlowingAuraRads(250) == 0);
+	// Cover gate 0x616dfe, retail bug C10 fixed: the full distance >= 3 tiles counts (retail:
+	// only |dx|)
+	CHECK(retailCoverGate(12.0f, 0.0f, 0.0f));
+	CHECK(retailCoverGate(0.0f, 0.0f, 12.0f));
+	CHECK(retailCoverGate(-8.0f, 0.0f, 9.0f));
+	CHECK(!retailCoverGate(8.0f, 0.0f, 8.0f));
 	// Hit geometry terms of 0x615e80
 	HitChanceParams p;
 	p.distance = 20.0f * world_units_per_retail_tile; // d = 30: no close-range terms
@@ -2913,18 +2922,22 @@ static void testRules9BinaryAnswers() {
 	CHECK_NEAR(retailTauntChance(0.4f, 4.0, true), 0.1f, 1e-5f);
 	CHECK(retailTauntChance(0.2f, 100.0, false) == 1.0f);
 	// Radiation 0x57b4c0 / Rad Child 0x57b630 / Rabid 0x54daec
-	CHECK(retailRadImpactPoints(30, 99) == 30 && retailRadImpactPoints(30, 100) == 0);
+	// retail bug C15 fixed: resistance below 100 % reduces the rads
+	CHECK(retailRadImpactPoints(30, 0) == 30 && retailRadImpactPoints(30, 50) == 15);
+	CHECK(retailRadImpactPoints(30, 99) == 0 && retailRadImpactPoints(30, 100) == 0);
+	CHECK(retailRadImpactPoints(30, 20) == 24 && retailRadImpactPoints(30, 250) == 0);
 	CHECK(retailRadChildHeal(50) == 10 && retailRadChildHeal(4) == 0 && retailRadChildHeal(-5) == 0);
 	CHECK_NEAR(retailRabidKillAP(12), 6.0f, 1e-5f);
 	CHECK_NEAR(retailRabidKillAP(1), 2.0f + 1.0f / 3.0f, 1e-5f);
 	CHECK(retailRabidKillAP(30) == 10.0f);
 	// Force members 0x6ade4d (bin4: Radscorp01_Easy L = 3)
-	CHECK(retailForceMemberLevel(3, 1) == 5);
+	// (retail bugs W1 / W2 fixed: signed clamp(P - L, -3, 6); count min..max)
+	CHECK(retailForceMemberLevel(3, 1) == 1);
 	CHECK(retailForceMemberLevel(3, 3) == 3);
 	CHECK(retailForceMemberLevel(3, 12) == 9);
-	CHECK(retailForceMemberLevel(10, 1) == 16); // never below L (abs before the clamp)
+	CHECK(retailForceMemberLevel(10, 1) == 7); // down to L - 3
 	CHECK(retailForceMemberCount(2, 4, 0) == 2);
-	CHECK(retailForceMemberCount(2, 4, 32767) == 3); // max only when min == max
+	CHECK(retailForceMemberCount(2, 4, 32767) == 4); // max reachable
 	CHECK(retailForceMemberCount(4, 4, 32767) == 4);
 	{
 		using namespace game::retail;
@@ -2933,7 +2946,7 @@ static void testRules9BinaryAnswers() {
 		if(scorps)
 			for(int seed = 0; seed < 40; seed++)
 				for(auto &u : rollForceUnits(*scorps, seed, 1)) {
-					CHECK(u.level == max(1, u.member->level + min(std::abs(u.member->level - 1), 6)));
+					CHECK(u.level == max(1, u.member->level + clamp(1 - u.member->level, -3, 6)));
 					CHECK(u.member->endurance > 0);
 				}
 	}
@@ -2954,7 +2967,7 @@ static void testRules9BinaryAnswers() {
 	CHECK(d2.day == 31 && d2.month == 12 && d2.year == 2197);
 	RetailDate d3 = retailDate(365 * 4);
 	CHECK(d3.day == 1 && d3.month == 1 && d3.year == 2201);
-	CHECK(retailMonthImageIndex(1) == 1 && retailMonthImageIndex(12) == 11); // December: NOV
+	CHECK(retailMonthImageIndex(1) == 1 && retailMonthImageIndex(12) == 12); // bug W4 fixed: DEC
 	CHECK(retailDateText(0) == "Jan 1 2197");
 	CampaignState fresh;
 	CHECK(fresh.campaign_days == 1 && fresh.campaign_hours == retail_start_hour &&
@@ -3188,11 +3201,12 @@ static void testAi10DemeanourBodies() {
 	g_passed++; printf("  PASS\n"); }
 static void testBurst9RetailBurstRules() {
 	printf("testBurst9RetailBurstRules\n");
-	// Fire cone angle in half turns (acos / pi), quirk: cos < -1 -> 0
+	// Fire cone angle in half turns (acos / pi); retail bug C9 fixed: cos < -1 -> 1 (behind)
 	CHECK_NEAR(retailFireConeAngle(1.0f), 0.0f, 1e-6f);
 	CHECK_NEAR(retailFireConeAngle(0.0f), 0.5f, 1e-6f);
 	CHECK_NEAR(retailFireConeAngle(-1.0f), 1.0f, 1e-6f);
-	CHECK_NEAR(retailFireConeAngle(-1.5f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.0000001f), 1.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(1.0000001f), 0.0f, 1e-6f);
 	CHECK_NEAR(retailFireConeAngle(std::cos(0.12f * 3.14159265f)), 0.12f, 1e-4f);
 	// Gates: Burst 0.12, Cone / Spray 0.17, Radial none, others 0.12
 	CHECK(retailInFireCone(RetailSpread::burst, 0.119f));
@@ -3220,43 +3234,57 @@ static void testBurst9RetailBurstRules() {
 	CHECK(retailBystanderExcluded(16.5f, 8.0f, false, true));
 	CHECK(!retailBystanderExcluded(15.0f, 8.0f, false, true));
 
-	// Bystander chance 0x617b90, clamped to [0, 40]
+	// Bystander chance 0x617b90, clamped to [0, 40]; retail bugs C2, C4-C7 fixed (the signs
+	// of 0x615e80)
 	BystanderHitParams p;
 	p.skill = 50;
 	p.distance = 3.0f; // close bonus (1 - 3/6) * 30 = 15
 	p.aim_distance = 8.0f;
 	p.target_ac = 50;
-	// 15 - 50 (AC) - 50 (100 - skill) + 15 (darkness) + 100 (cone) = 30
-	CHECK(retailBystanderHitChance(p) == 30);
-	p.difficulty_modifier = 10; // subtracted (quirk)
-	CHECK(retailBystanderHitChance(p) == 20);
-	p.night_vision = 5; // darkness 0
-	CHECK(retailBystanderHitChance(p) == 5);
-	p.blind = true; // +50 (quirk: added)
-	CHECK(retailBystanderHitChance(p) == 40);
+	// 15 - 50 (AC) - 50 (100 - skill) - 0 (darkness, full light) + 100 (cone) = 15
+	CHECK(retailBystanderHitChance(p) == 15);
+	p.difficulty_modifier = 10; // C4: added (retail subtracted it)
+	CHECK(retailBystanderHitChance(p) == 25);
+	p.light = 0.0f; // C7: darkness 15 subtracted (retail added it whatever the light)
+	CHECK(retailBystanderHitChance(p) == 10);
+	p.light = 0.5f; // trunc(0.5 * 15) = 7
+	CHECK(retailBystanderHitChance(p) == 18);
+	p.light = 1.0f;
+	p.blind = true; // C6: -50 (retail added it)
+	CHECK(retailBystanderHitChance(p) == 0);
 	p.blind = false;
 	p.cover_rays_blocked = 4; // -30 at 3 tiles or more
 	CHECK(retailBystanderHitChance(p) == 0);
-	p.cover_rays_blocked = 0;
 	p.distance = 2.5f; // cover rays ignored inside 3 tiles; close bonus 17; cone 100 (1 - 0) * 1
-	p.cover_rays_blocked = 4;
-	CHECK(retailBystanderHitChance(p) == 7);
+	CHECK(retailBystanderHitChance(p) == 27);
 	p.prone = true; // within 2 tiles only
-	CHECK(retailBystanderHitChance(p) == 7);
-	p.distance = 1.5f; // close 22, prone -20, cone 100 (1 - a)
-	CHECK(retailBystanderHitChance(p) == 0);
+	CHECK(retailBystanderHitChance(p) == 27);
+	p.distance = 1.5f; // close 22, cone 100 (1 - a)
+	p.target_ac = 70;
+	p.prone = false;
+	CHECK(retailBystanderHitChance(p) == 12);
+	p.prone = true; // C5: +20 (retail -20)
+	CHECK(retailBystanderHitChance(p) == 32);
 	p = BystanderHitParams();
 	p.skill = 100;
-	p.distance = 3.0f;
+	p.distance = 10.0f; // no close bonus; cone 100 * (10 - 8) / 8 = 25
 	p.aim_distance = 8.0f;
-	p.target_ac = 200;
-	p.both_arms_crippled = true;
-	p.left_arm_crippled = true; // both arms 80, not 100
-	p.targeting_computer = true;
-	// 15 - 200 + 80 + 15 + 15 + 100 = 25
-	CHECK(retailBystanderHitChance(p) == 25);
+	p.targeting_computer = true; // +15
+	CHECK(retailBystanderHitChance(p) == 40);
+	p.right_arm_crippled = true; // C2: either arm -20 (retail read the left arm twice)
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.right_arm_crippled = false;
+	p.left_arm_crippled = true;
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.right_arm_crippled = true; // both arms -80
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.right_arm_crippled = false;
+	p.winded_or_concussed = true; // -20 - 30
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.winded_or_concussed = false;
+	p.large = true; // +15
+	CHECK(retailBystanderHitChance(p) == 35);
 	p.height_above = 50.0f; // +30 max
-	p.large = true;			// +15
 	CHECK(retailBystanderHitChance(p) == 40);
 
 	// Round distribution 0x614ac0
@@ -3269,9 +3297,17 @@ static void testBurst9RetailBurstRules() {
 	CHECK(hits == (vector<int>{5, 2, 0, 2}));
 	hits = retailBurstHits(chances, 10, 80, never);
 	CHECK(hits == (vector<int>{0, 0, 0, 0}));
-	// 70 cap per round, also for the primary target
+	// 70 cap per round for the other units; retail bug C8 fixed: not for the primary target
 	hits = retailBurstHits({95, 95}, 10, 100, always);
 	CHECK(hits == (vector<int>{4, 4}));
+	// primary 95: k = trunc(95 * 10 / 190 + 0.5) = 5; the other 70: trunc(700 / 190 + 0.5) = 4
+	hits = retailBurstHits({95, 95}, 10, 100, always, 0);
+	CHECK(hits == (vector<int>{5, 4}));
+	CHECK(retailBurstShare(95, 10, 190, 10, false) == 5);
+	CHECK(retailBurstShare(95, 10, 190, 10) == 4);
+	auto at90 = []() { return 0.9f; }; // trunc(90) < 95 hits, < 70 misses
+	hits = retailBurstHits({95, 95}, 10, 100, at90, 1);
+	CHECK(hits == (vector<int>{0, 5}));
 	// At least one round, at most the rounds left
 	CHECK(retailBurstShare(1, 5, 101, 5) == 1);
 	hits = retailBurstHits({70, 70}, 3, 100, always);
@@ -3916,16 +3952,22 @@ static void testVeh12RetailDamageRamPlacement() {
 	CHECK(retailCriticalFailureChance(1, true, false, false) == 8);
 	CHECK(retailCriticalFailureChance(10, false, true, false) == 5);
 	CHECK(retailCriticalFailureChance(1, true, false, true) == 0);
-	// Ram 0x589460 / 0x589510: p = 0.5 + 0.005 Pilot (x87), k = 2 running
+	// Ram 0x589460 / 0x589510: p = 0.5 + 0.005 Pilot (x87), k = 2 running; retail bug C14
+	// fixed: the second bound is trunc(10 k p) (retail trunc(p) 10 k: 0 below Pilot 100)
 	int from = 0, to = 0;
 	retailVehicleRamRange(0, false, true, from, to);
-	CHECK(from == 2 && to == 0);
+	CHECK(from == 2 && to == 5);
+	retailVehicleRamRange(30, false, true, from, to);
+	CHECK(from == 3 && to == 6);
 	retailVehicleRamRange(100, false, true, from, to);
-	CHECK(from == 4 && to == 0); // 0.99999999: trunc 0
+	CHECK(from == 4 && to == 9); // 0.99999999
 	retailVehicleRamRange(101, false, true, from, to);
 	CHECK(from == 5 && to == 10);
+	retailVehicleRamRange(150, false, true, from, to);
+	CHECK(from == 6 && to == 12);
 	retailVehicleRamRange(0, true, true, from, to);
-	CHECK(from == 5 && to == 0);
+	CHECK(from == 5 && to == 10);
+	CHECK(retailRamDamage(0, false, 0.0f) == 2 && retailRamDamage(0, false, 0.99999f) == 4);
 	retailVehicleRamRange(0, false, false, from, to);
 	CHECK(from == 5 && to == 10);
 	// Bunker arrival (R5.1): APC spawn + (-1.75, -0.25), Buggy (-2.0, +0.5) retail (x, z)
@@ -4264,10 +4306,13 @@ static void testAi14AlignmentCanUse() {
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
 		p.weapon_handling = 0;
 		p.bracing = true;
-		p.big_or_energy_skill = true;
+		p.big_guns_skill = true;
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements); // not standing
 		p.standing = true;
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.big_guns_skill = false; // retail bug C16 fixed: no Bracing for energy weapons
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
+		p.big_guns_skill = true;
 		p.weapon = false; // the perk bonuses are weapon-only
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
 		p.weapon = true;
@@ -4352,11 +4397,12 @@ static void testMisc13TraceRamPlacementScience() {
 		CHECK(grid.trace(inside, -1, 1).first == id2);
 	}
 
-	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ x1.0, no armour (sp16: empty damage type)
+	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ x1.0 (armour: Actor::onRetailRam, C13)
 	{
-		// Pilot 40 walking: p = 0.7, roll from trunc(3.5) = 3 down to 0
+		// Pilot 40 walking: p = 0.7, roll from trunc(3.5) = 3 to trunc(7) = 7 (retail bug C14
+		// fixed; retail rolled 3 down to 0)
 		CHECK(retailRamDamage(40, false, 0.0f) == 3);
-		CHECK(retailRamDamage(40, false, 0.5f) == 1);
+		CHECK(retailRamDamage(40, false, 0.5f) == 4);
 	}
 
 	// 0x4f6720 slots: hexagon of 1.5; slot 3 = (-1.5, 0) retail = FreeFT (0, 6); the first
@@ -4429,7 +4475,7 @@ static void testItems14RetailUseChecks() {
 		p.strength = 10;
 		p.min_strength = 75; // diablo_plate
 		p.weapon_handling = 3;
-		p.bracing = p.standing = p.big_or_energy_skill = true;
+		p.bracing = p.standing = p.big_guns_skill = true;
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
 		p.min_strength = 0; // every other retail armour
 		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
@@ -4576,14 +4622,14 @@ static void testAi15AttackCheckHandSwap() {
 	CHECK(retailSentryHandSwap(false, true, 0, false, true) == S::keep); // not a weapon
 	CHECK(retailSentryHandSwap(false, false, 0, true, true) == S::keep); // not its turn
 
-	// 0x519d50 with flags: any flag but AP stops "fire"; the AP flag hides the others (quirk)
+	// 0x519d50 with flags: any flag but AP stops "fire" (retail bug A13 fixed: the AP flag no
+	// longer hides the others; testBugfixAiAttackFlags)
 	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, 0, true, 60, false, 0.5f) == M::fire);
-	// (a weapon reaching 5+ tiles keeps mode 0 anyway; the attack itself is then refused)
 	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, 0, true, 60, false, 0.5f) == M::fire);
 	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, attack_bad_weapon, true, 60, false, 0.5f) ==
 		  M::approach);
 	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, attack_bad_weapon | attack_bad_ap, true, 60,
-							false, 0.5f) == M::fire);
+							false, 0.5f) == M::approach);
 	// too close (0x400) backs off like the reposition back-off
 	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 3, attack_too_close, true, 60, false, 0.5f) ==
 		  M::back_off);
@@ -4771,8 +4817,8 @@ static void testAi16SentryKickFlags() {
 	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f, 10.0f));
 	g_passed++; printf("  PASS\n"); }
 
-// sp16: retail6 measurements. Ram (FINDINGS R6.5, n 95) = the raw Pilot roll, no armour (the
-// vehicle's damage type is empty, so 0x60dd70 reads Thresh / Resist 0); hand moves 2 AP.
+// sp16: retail6 measurements. Ram (FINDINGS R6.5, n 95) = the raw Pilot roll (retail bugs C13 /
+// C14: no armour, and a collapsed upper bound; both fixed); hand moves 2 AP.
 void testSp16RamHandsPlacement() {
 	printf("testSp16RamHandsPlacement\n");
 	auto support = [](int pilot) {
@@ -4787,30 +4833,23 @@ void testSp16RamHandsPlacement() {
 			sum += retailRamDamage(pilot, false, float(i) * 3.0518e-5f);
 		return sum / 32768.0;
 	};
-	// Pilot 0 standing: retail 0 x5, 1 x5 (a 2 only at u = 0)
-	auto s0 = support(0);
-	CHECK(s0.count(0) && s0.count(1) && *s0.rbegin() <= 2);
-	CHECK(std::abs(mean(0) - 0.5) < 0.01);
-	// Pilot 30: retail 0-2 in every stance (standing 12/10/8, crouched 3/3/9, prone 7/6/2)
-	auto s30 = support(30);
-	CHECK(s30.count(0) && s30.count(1) && s30.count(2) && *s30.rbegin() <= 3);
-	CHECK(std::abs(mean(30) - 1.0) < 0.01); // retail pooled n 60: 0.95
-	// Pilot 90: retail 0-3
-	auto s90 = support(90);
-	CHECK(s90.count(0) && s90.count(3) && *s90.rbegin() <= 4);
-	// Pilot 150: retail 6-9 (6 x3, 7 x3, 8 x2, 9 x7); armour would have given 3-5
-	auto s150 = support(150);
-	CHECK(*s150.begin() == 6 && *s150.rbegin() == 9);
-	CHECK(std::abs(mean(150) - 7.5) < 0.01); // retail 7.87 (n 15)
-	// Every retail sample lies in the model's support
-	const int retail[][3] = {{0, 0, 1}, {30, 0, 2}, {90, 0, 3}, {150, 6, 9}};
-	for(auto &r : retail) {
-		auto s = support(r[0]);
-		for(int d = r[1]; d <= r[2]; d++)
-			CHECK(s.count(d));
-	}
-	// Running doubles the first bound: Pilot 0 running rolls 5 .. 0
-	CHECK(retailRamDamage(0, true, 0.0f) == 5);
+	// Retail bug C14 fixed: draw(trunc(5 p), trunc(10 p)), p = 0.5 + 0.005 Pilot. Retail
+	// (R6.5) measured the collapsed roll: Pilot 0 0-1, 30 0-2, 90 0-3, 150 6-9.
+	auto s0 = support(0); // 2 .. 5 (the upper bound is (almost) never rolled)
+	CHECK(*s0.begin() == 2 && *s0.rbegin() <= 5 && s0.count(4));
+	CHECK(std::abs(mean(0) - 3.0) < 0.01);
+	auto s30 = support(30); // 3 .. 6
+	CHECK(*s30.begin() == 3 && s30.count(5) && *s30.rbegin() <= 6);
+	CHECK(std::abs(mean(30) - 4.0) < 0.01);
+	auto s90 = support(90); // 4 .. 9
+	CHECK(*s90.begin() == 4 && s90.count(8) && *s90.rbegin() <= 9);
+	auto s150 = support(150); // 6 .. 12
+	CHECK(*s150.begin() == 6 && s150.count(11) && *s150.rbegin() <= 12);
+	CHECK(std::abs(mean(150) - 8.5) < 0.01);
+	// Damage grows with Pilot at every level (retail: flat until Pilot 100)
+	CHECK(mean(30) > mean(0) && mean(90) > mean(30) && mean(150) > mean(90));
+	// Running doubles both bounds: Pilot 0 running rolls 5 .. 10
+	CHECK(retailRamDamage(0, true, 0.0f) == 5 && retailRamDamage(0, true, 0.99999f) == 9);
 
 	// Hand <-> backpack moves: 2 AP both ways (R6.1), Quick Pockets halves it
 	SoldierRPG rpg;
@@ -5162,8 +5201,9 @@ static void testBlk2LadderLandings() {
 	CHECK(std::abs(aiDecayFactor(0) - 0.2f) < 1e-5f);
 	CHECK(std::abs(aiDecayFactor(5) - 1.0f) < 1e-5f);
 	CHECK(std::abs(aiDecayFactor(10) - 1.4f) < 1e-5f);
-	// NPC radiation: Glowing One aura dose 2 rads x (1 - trunc(resist / 100)) (0x57cb90)
-	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(99) == 2);
+	// NPC radiation: Glowing One aura dose 2 rads x (1 - resist / 100) (0x57cb90; retail bug
+	// C15 fixed, retail used trunc(resist / 100))
+	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(60) == 0);
 	CHECK(retailGlowingAuraRads(100) == 0);
 	g_passed++; printf("  PASS\n"); }
 
@@ -5259,12 +5299,12 @@ static void testBlk3SaveListPictures() {
 		CHECK(std::abs(alive.g - (0.25f + 0.75f * 248 / 255.0f)) < 0.01f);
 		CHECK(std::abs(alive.b - 0.25f) < 0.01f);
 		CHECK(std::abs(dead.r - 0.4f) < 0.01f && dead.r == dead.g && dead.g == dead.b);
-		// No stored HP (older saves): alive; world-map saves: grey (retail stores garbage HP)
+		// No stored HP (older saves): alive; world-map saves follow the HP (bug W5 fixed)
 		SaveHeader old_h;
 		old_h.faces = {"a"};
 		CHECK(saveFaceTint(old_h, 0).g > 0.9f);
 		h.on_world_map = true;
-		CHECK(std::abs(saveFaceTint(h, 0).g - 0.4f) < 0.01f);
+		CHECK(saveFaceTint(h, 0).g > 0.9f && std::abs(saveFaceTint(h, 1).g - 0.4f) < 0.01f);
 	}
 
 	// Header round trip with the face pictures and HP; old headers without them still parse
@@ -7012,6 +7052,152 @@ static void testBugfixCharacterRules() {
 	CHECK(retail::nightPersonDayValue(1, 10) == 1);
 	g_passed++; printf("  PASS\n"); }
 
+// Retail-bugfix line, AI rows A13-A24 (docs/retail-bugfixes.md)
+static void testBugfixAiAttackAndSentry() {
+	printf("testBugfixAiAttackAndSentry\n");
+	using M = AIAttackMove;
+	// A13: the AP flag no longer hides the others; a long weapon with a flag set moves up
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, attack_bad_ap, true, 60, false, 0.5f) == M::fire);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, attack_bad_ammo | attack_bad_ap, true, 60, false,
+							0.5f) == M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 25, attack_bad_range, true, 60, false, 0.5f) ==
+		  M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, attack_blocked, true, 60, false, 0.5f) ==
+		  M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 12, attack_bad_ammo, true, 60, false, 0.5f) ==
+		  M::approach);
+	// (unchanged: too close still backs off, Retreat without a line of fire retreats)
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 3, attack_too_close, true, 60, false, 0.5f) ==
+		  M::back_off);
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 8, attack_bad_ammo, false, 60, false, 0.5f) ==
+		  M::retreat);
+
+	// A15: the nearest unit the think can shoot wins over a nearer one it cannot
+	std::vector<RetailSentryUnit> enemies(3);
+	enemies[0].id = 1, enemies[0].dist_sq = 4.0f, enemies[0].ready = false;
+	enemies[1].id = 2, enemies[1].dist_sq = 25.0f;
+	enemies[2].id = 3, enemies[2].dist_sq = 16.0f;
+	CHECK(retailSentrySearch(2, false, -1, false, {}, enemies).target == 3);
+	enemies[1].ready = enemies[2].ready = false;
+	CHECK(retailSentrySearch(2, false, -1, false, {}, enemies).target == 1); // none: the nearest
+	std::vector<RetailSentryUnit> attackers(2);
+	attackers[0].id = 7, attackers[0].gap = 1.0f, attackers[0].ready = false;
+	attackers[1].id = 8, attackers[1].gap = 6.0f;
+	CHECK(retailSentrySearch(1, false, -1, false, attackers, {}).target == 8);
+	// A19: an unseen commanded target is walked up to, whatever the weapon
+	CHECK(retailSentryShot(0, 90, 33, true, true, 20.0f, 10.0f, false) == RetailSentryShot::pursue);
+	CHECK(retailSentryShot(0, 90, 33, true, true, 20.0f, 10.0f, true) == RetailSentryShot::fire);
+	CHECK(retailSentryShot(0, 90, 33, false, true, 20.0f, 10.0f, false) == RetailSentryShot::fire);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testBugfixAiKickTauntsWaypoints() {
+	printf("testBugfixAiKickTauntsWaypoints\n");
+	// A17: a unit holding a weapon does not swap to the empty other hand's natural attack;
+	// natural against natural (both hands empty) and a weapon in the other hand still do
+	CHECK(!aiOtherHandHasAttackItem(false, 1, true, true));
+	CHECK(!aiOtherHandHasAttackItem(false, 0, false, true));
+	CHECK(aiOtherHandHasAttackItem(false, 1, true, false));
+	CHECK(aiOtherHandHasAttackItem(true, 0, false, true));
+
+	// A20: damaged targets raise their hit location, else Damage (0x52ac10 chances)
+	using T = RetailTaunt;
+	CHECK(retailTauntBaseChance(T::damage) == 0.5f);
+	CHECK(retailTauntBaseChance(T::torso) == 1.0f && retailTauntBaseChance(T::head) == 1.0f &&
+		  retailTauntBaseChance(T::groin) == 1.0f);
+	CHECK(retailTauntBaseChance(T::eyes) == 0.0f && retailTauntBaseChance(T::arm) == 0.0f &&
+		  retailTauntBaseChance(T::leg) == 0.0f);
+	CHECK(retailTauntChance(retailTauntBaseChance(T::head), 0.0, true) == 1.0f);
+	CHECK(combat_text::damageTaunt(0).second == T::damage &&
+		  string(combat_text::damageTaunt(0).first) == "Damage");
+	CHECK(combat_text::damageTaunt(1).second == T::torso);
+	CHECK(combat_text::damageTaunt(2).second == T::head);
+	CHECK(combat_text::damageTaunt(3).second == T::eyes);
+	CHECK(combat_text::damageTaunt(5).second == T::arm &&
+		  string(combat_text::damageTaunt(5).first) == "Arm");
+	CHECK(combat_text::damageTaunt(6).second == T::groin);
+	CHECK(combat_text::damageTaunt(8).second == T::leg);
+
+	// A21: Z02 "WP Morte" (map order): the second index-0 record becomes the missing 5
+	auto wp = [](int index, vector<int> next) {
+		MapWaypoint w;
+		w.tag = "WP Morte";
+		w.index = index;
+		w.next = std::move(next);
+		return w;
+	};
+	vector<MapWaypoint> morte = {wp(1, {4}), wp(4, {5, 1, 2, 3}), wp(0, {1}),
+								 wp(3, {1, 2}), wp(2, {2, 4, 3}), wp(0, {0})};
+	vector<const MapWaypoint *> refs;
+	for(auto &w : morte)
+		refs.push_back(&w);
+	CHECK(routeIndices(refs) == vector<int>({1, 4, 0, 3, 2, 5}));
+	// a route without missing indices keeps its duplicates (mission01 longfrontpatrol_wp)
+	vector<MapWaypoint> same = {wp(0, {0}), wp(0, {0}), wp(0, {0})};
+	vector<const MapWaypoint *> same_refs = {&same[0], &same[1], &same[2]};
+	CHECK(routeIndices(same_refs) == vector<int>({0, 0, 0}));
+	// only index-0 records are renumbered (mission11: a duplicate 3 stays)
+	vector<MapWaypoint> m11 = {wp(0, {1, 2, 3}), wp(3, {6}), wp(3, {7}), wp(2, {5})};
+	vector<const MapWaypoint *> m11_refs = {&m11[0], &m11[1], &m11[2], &m11[3]};
+	CHECK(routeIndices(m11_refs) == vector<int>({0, 3, 3, 2}));
+
+	// A22: the door Action picks a door it can use
+	CHECK(aiWaypointDoorUsable(false, false, false) && !aiWaypointDoorUsable(false, false, true) &&
+		  !aiWaypointDoorUsable(false, true, false));
+	CHECK(aiWaypointDoorUsable(true, true, true) && !aiWaypointDoorUsable(true, false, false));
+	g_passed++;
+	printf("  PASS\n");
+}
+// Retail bug C2 (bugfix line): the attacker's crippled-arm hit term of 0x615e80 counts either
+// arm (retail tested the left arm twice)
+static void testBugfixCombatStatusPenalty() {
+	printf("testBugfixCombatStatusPenalty\n");
+	CHECK(retailAttackerStatusHitPenalty(false, false, false, false) == 0);
+	CHECK(retailAttackerStatusHitPenalty(true, false, false, false) == 20);
+	CHECK(retailAttackerStatusHitPenalty(false, true, false, false) == 20);
+	CHECK(retailAttackerStatusHitPenalty(true, true, false, false) == 20);
+	CHECK(retailAttackerStatusHitPenalty(false, false, true, false) == 50);
+	CHECK(retailAttackerStatusHitPenalty(false, false, false, true) == 30);
+	CHECK(retailAttackerStatusHitPenalty(true, false, true, true) == 100);
+	g_passed++; printf("  PASS\n"); }
+
+// Retail bugfix line, bfw: items (I3 value, I6) and world map (W1..W5)
+static void testBugfixBfwItemsWorldMap() {
+	printf("testBugfixBfwItemsWorldMap\n");
+	// I3: a timed-stage heal (super stimpak +75) passed as the roll scores like an instant one
+	CHECK(std::abs(aiHealItemValue(true, 75, 75, 10, 100) - 0.85f) < 1e-5f);
+	// I6: the DU ammo shows the locale's "Depleted Uranium"
+	CHECK(game::retailAmmoVariant("50_du") &&
+		  string(game::retailAmmoVariant("50_du")) == "Depleted Uranium");
+	// W1: L + clamp(P - L, -3, 6), at least 1
+	CHECK(retailForceMemberLevel(10, 8) == 8 && retailForceMemberLevel(10, 2) == 7);
+	CHECK(retailForceMemberLevel(10, 13) == 13 && retailForceMemberLevel(10, 30) == 16);
+	CHECK(retailForceMemberLevel(2, 1) == 1);
+	// W2: every count of min..max is reached, evenly
+	int seen[5] = {};
+	for(int r = 0; r < 32768; r++)
+		seen[retailForceMemberCount(2, 4, r)]++;
+	CHECK(seen[2] > 10000 && seen[3] > 10000 && seen[4] > 10000);
+	CHECK(retailForceMemberCount(0, 0, 32767) == 0);
+	// W3: a zero-weight landscape is never picked; an all-zero list picks none
+	vector<Pair<int>> lands = {{0, 0}, {5, 3}, {9, 0}, {6, 1}};
+	for(int r = 0; r < 64; r++) {
+		int li = retailLandscapePick(lands, 42, r);
+		CHECK(li == (r % 4 < 3 ? 5 : 6));
+	}
+	CHECK(retailLandscapePick(vector<Pair<int>>{{3, 0}}, 42, 0) == -1);
+	// W4: December shows months/12 (DEC); every month its own picture
+	for(int m = 1; m <= 12; m++)
+		CHECK(retailMonthImageIndex(m) == m);
+	// W5: a world-map save's faces follow the stored HP
+	SaveHeader h;
+	h.on_world_map = true;
+	h.faces = {"a", "b"};
+	h.face_hp = {20.0f, 0.0f};
+	CHECK(saveFaceTint(h, 0).g > 0.9f && saveFaceTint(h, 1).g < 0.5f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7133,6 +7319,10 @@ int main() {
 	testMp29SentryOverwatchMp();
 	testMp30IndividualTurnGroups();
 	testBugfixCharacterRules();
+	testBugfixAiAttackAndSentry();
+	testBugfixAiKickTauntsWaypoints();
+	testBugfixCombatStatusPenalty();
+	testBugfixBfwItemsWorldMap();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

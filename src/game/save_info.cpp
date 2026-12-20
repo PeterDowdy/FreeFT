@@ -396,9 +396,11 @@ Image makeSaveFace(const Image &portrait) {
 FColor saveFaceTint(const SaveHeader &header, int face_index) {
 	// 0.25 * white + 0.75 * colour (0x7fd598 / 0x7fd784); colour = the item's text colour, or
 	// 0.2 grey (0x3e4ccccd) when the stored HP is not above 0
+	// Retail bug W5: world-map saves stored uninitialised HP (0xcfcfcfcf), so retail drew their
+	// faces grey; fixed: FreeFT saves the real HP there too, and the tint follows it
 	FColor col(Color(60, 248, 0));
-	bool alive = !header.on_world_map;
-	if(alive && face_index >= 0 && face_index < (int)header.face_hp.size())
+	bool alive = true;
+	if(face_index >= 0 && face_index < (int)header.face_hp.size())
 		alive = header.face_hp[face_index] > 0.0f;
 	if(!alive)
 		col = FColor(0.2f, 0.2f, 0.2f, 1.0f);

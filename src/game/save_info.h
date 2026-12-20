@@ -85,8 +85,8 @@ Image makeSaveFace(const Image &portrait);
 Image saveGreyscale(const Image &src);
 // Face tint of the list (WSaveGameItem draw 0x4bf640): colour multiply 0.25 + 0.75 * the
 // item's text colour (green 60,248,0), or 0.25 + 0.75 * 0.2 grey when the member's stored HP
-// is not above 0. World-map saves store uninitialised HP (0xcfcfcfcf, negative), so retail
-// draws their faces grey; FreeFT keeps that quirk.
+// is not above 0. Retail bug W5: world-map saves stored uninitialised HP (0xcfcfcfcf,
+// negative), so retail drew their faces grey; fixed: world-map saves store the real HP.
 FColor saveFaceTint(const SaveHeader &, int face_index);
 
 // "Jan 1 2197.  06:29": BOS.exe 0x8ae724 "%s %d %d.  %02d:%02d" with month_abbrev_%d.

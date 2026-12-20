@@ -83,6 +83,16 @@ float retailTauntBaseChance(RetailTaunt taunt) {
 		return 0.3f;
 	case RetailTaunt::flee:
 		return 0.8f;
+	case RetailTaunt::damage:
+		return 0.5f;
+	case RetailTaunt::torso:
+	case RetailTaunt::head:
+	case RetailTaunt::groin:
+		return 1.0f;
+	case RetailTaunt::eyes:
+	case RetailTaunt::arm:
+	case RetailTaunt::leg:
+		return 0.0f;
 	}
 	return 0.0f;
 }
@@ -95,8 +105,8 @@ float retailTauntChance(float base, double seconds_since_last, bool same_unit) {
 }
 
 int retailRadImpactPoints(int damage, int rad_resist) {
-	int amount = std::max(damage, 0);
-	return amount - amount * (rad_resist / 100);
+	float amount = float(std::max(damage, 0));
+	return int(amount * float(100 - std::clamp(rad_resist, 0, 100)) / 100.0f);
 }
 
 int retailRadChildHeal(int rads_added) { return rads_added > 0 ? int(0.2 * rads_added) : 0; }
@@ -106,12 +116,13 @@ float retailRabidKillAP(int victim_level) {
 }
 
 int retailForceMemberLevel(int line_level, int main_level) {
-	int diff = std::clamp(std::abs(line_level - main_level), -3, 6);
+	int diff = std::clamp(main_level - line_level, -3, 6);
 	return std::max(1, line_level + diff);
 }
 
 int retailForceMemberCount(int min_units, int max_units, int rand15) {
-	return int(float(min_units) + float(max_units - min_units) * float(rand15 & 0x7fff) / 32768.0f);
+	return int(float(min_units) +
+			   float(max_units - min_units + 1) * float(rand15 & 0x7fff) / 32768.0f);
 }
 
 float retailLongSkillAPAfter(float ap, float cost) {
@@ -137,7 +148,7 @@ RetailDate retailDate(int day_index) {
 	return out;
 }
 
-int retailMonthImageIndex(int month) { return std::clamp(month, 0, 11); }
+int retailMonthImageIndex(int month) { return std::clamp(month, 1, 12); }
 
 const char *retailMonthAbbrev(int month) {
 	static const char *names[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -210,7 +221,7 @@ RetailUseReason retailCanUseItem(const RetailUseParams &p) {
 		int st = p.strength;
 		if(p.weapon) {
 			st += 3 * p.weapon_handling;
-			if(p.bracing && p.standing && p.big_or_energy_skill)
+			if(p.bracing && p.standing && p.big_guns_skill)
 				st += 2;
 		}
 		if(st < p.min_strength)

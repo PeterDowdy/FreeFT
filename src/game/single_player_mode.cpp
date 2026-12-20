@@ -634,8 +634,12 @@ SaveHeader SinglePlayerMode::makeSaveHeader(const string &slot_name, const strin
 			if((int)header.faces.size() >= max_save_faces)
 				break;
 			auto it = state.soldiers.find(name);
-			header.faces.push_back(
-				squadPortraitIcon(name, it != state.soldiers.end() ? it->second : SoldierRPG()));
+			const SoldierRPG &rpg = it != state.soldiers.end() ? it->second : SoldierRPG();
+			header.faces.push_back(squadPortraitIcon(name, rpg));
+			// Retail bug W5: world-map saves stored uninitialised HP; fixed: the member's
+			// stored HP (-1 = not stored yet: full health), 0 when killed
+			header.face_hp.push_back(rpg.kia ? 0.0f :
+										   rpg.saved_hp < 0 ? 1.0f : float(rpg.saved_hp));
 		}
 	// The 25x33 face pictures stored in the save (retail 0x4c0090: the portrait filtered down)
 	if(ResManager::hasInstance())
@@ -2413,8 +2417,9 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	// adds the flat Melee Damage (stats+0xb1), any other mode is x (1 + 0.15 x Bonus Ranged
 	// Damage); fire damage x 1.15 with Pyromaniac (applied on impact, where the damage type is
 	// known). On impact (0x612f84..0x61302c): electrical x 0.5 / 1.5, Living Anatomy +5 on a
-	// living target (both in Actor::onImpact), x (1 + Bonus Damage %), unarmed x (1 + 0.15 x
-	// Bonus HtH Attacks) (0x61300d; quirk kept: the perk text promises -1 AP).
+	// living target (both in Actor::onImpact), x (1 + Bonus Damage %). Retail bug C12: 0x61300d
+	// also multiplied unarmed damage by (1 + 0.15 x Bonus HtH Attacks); fixed as the perk text
+	// says ("your Hand-to-Hand attacks cost 1 AP less"): no damage, -1 AP (weaponAPCost).
 	// Weapon skill does not scale damage in retail (catalogue row 122).
 	const RetailDerivedStats derived = retailDerivedStats(*rpg);
 	float mult = 1.0f + float(derived.bonus_damage) / 100.0f;
@@ -2428,9 +2433,6 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		mult *= (base_dmg + float(derived.melee_damage)) / base_dmg;
 	else if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
 		mult *= 1.0f + 0.15f * float(ranged_ranks);
-	if(weapon.isDummy() || weapon.classId() == WeaponClass::unarmed)
-		if(int ranks = perkRank(*rpg, "Bonus HtH Attacks"); ranks > 0)
-			mult *= 1.0f + 0.15f * float(ranks);
 	// Critical hits are rolled when the attack hits (Actor::rollRetailCritical, retail tables in
 	// crit_table.h). Silent Death is applied in Actor::makeImpact. Difficulty: on impact.
 	return mult;
@@ -3890,9 +3892,11 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 								   bool plant, bool &caught) {
 	caught = false;
 	SoldierRPG *rpg = thief ? soldierRPGForEntity(thief->ref()) : nullptr;
-	// 0x55998c: the thief must be alive (0x55999f, not climbing: after the AP, below)
+	// 0x55998c: the thief must be alive (0x55999f) and not climbing. Retail bug I2: retail
+	// refused the climber in 0x559920 after the dispatcher (0x570400) had paid the steal AP, so
+	// the AP were lost; fixed: refuse before charging (like the other skills' checks)
 	if(!rpg || !victim || thief->isDead() || rpg->unconscious || victim->isDead() ||
-	   victim->isDying())
+	   victim->isDying() || thief->isClimbing())
 		return "";
 	auto &src = const_cast<ActorInventory &>((plant ? thief : victim)->inventory());
 	auto &dst = const_cast<ActorInventory &>((plant ? victim : thief)->inventory());
@@ -3903,10 +3907,6 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 		return "";
 	// 0x5753c5: the "steal" ActionTypes AP, paid before every move
 	if(!chargeSkillAP(*rpg, int(SkillId::steal)))
-		return "";
-	// fin27: 0x559920 refuses a climbing thief (0x378, result 0x20) after the dispatcher has
-	// paid the AP (commands 0x18 / 0x19: 0x570400 first): nothing moves, the AP stay spent
-	if(thief->isClimbing())
 		return "";
 	Item item = stale ? Item() : src[inv_idx].item;
 	count = stale ? 0 : clamp(count, 1, src[inv_idx].count);
@@ -4107,15 +4107,21 @@ void SinglePlayerMode::markMissionComplete(const string &mission_key) {
 	auto &completed = campaignState().completed_missions;
 	if(completed.insert(map).second)
 		printf("Campaign: %s complete (%s)\n", map.c_str(), mission_key.c_str());
+	// Retail bug M1: retail credited the squad every time the action ran, and both the
+	// mission's own trigger and the bunker's CVAR trigger run it, so each mission counted
+	// twice; fixed: a mission is credited once (remembered in the saved campaign variables)
+	string credited = "freeft_mission_credited_" + map;
+	if(hasGlobalVar(credited))
+		return;
+	setGlobalVar(credited, 1);
 	creditMissionComplete();
 }
 
 void SinglePlayerMode::creditMissionComplete() {
 	// Retail ActionMissionComplete (0x68a4ac) calls Actor::IncMissionsCom (0x56ce20) on every
-	// squad member, every time the action runs, even for a mission already complete: the
-	// player's own character always gains 1; others (alive) only when rand/32768 > 0.75.
-	// Both the mission's own trigger and the bunker's CVAR trigger run it, so each campaign
-	// mission counts twice (FINDINGS R3.2; kept).
+	// squad member: the player's own character always gains 1; others (alive) only when
+	// rand/32768 > 0.75 (FINDINGS R3.2). Called once per mission (retail bug M1, see
+	// markMissionComplete).
 	auto &state = campaignState();
 	for(const auto &name : state.squad_roster) {
 		auto it = state.soldiers.find(name);
@@ -4462,7 +4468,9 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 				cost -= 1;
 			if(mode == AttackMode::burst && hasPerkName(*rpg, "Steady Arm"))
 				cost -= 1;
-		} else {
+		} else if(!is_thrown) {
+			// Retail bug C12 fixed: Bonus HtH Attacks, "your Hand-to-Hand attacks cost 1 AP
+			// less" (perk.txt); retail gave unarmed damage instead
 			if(hasPerkName(*rpg, "Bonus HtH Attacks"))
 				cost -= 1;
 		}
@@ -4656,8 +4664,9 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			it = m_auto_attacks.erase(it);
 			continue;
 		}
-		// a melee target out of reach: the sentry walks up (0x53e58d), then attacks
-		if(sentryWalksUpTo(*actor, *target, aa.mode)) {
+		// a melee target out of reach: the sentry walks up (0x53e58d), then attacks. Retail bug
+		// A19 fixed: so does a target the unit does not see (retail never went for it)
+		if(sentryWalksUpTo(*actor, *target, aa.mode) || !actor->canSee(aa.target, false)) {
 			++it;
 			continue;
 		}
@@ -8913,9 +8922,10 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			// Ram (retail VehicleController 0x580830, combat_rules.h retailRamDamage): every
 			// unit the moving vehicle runs into, friend or foe, takes an attack by the driver:
-			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket. No armour:
-			// the vehicle's damage type is empty, so DT / DR read as 0 (retailRamDamage, sp16;
-			// FINDINGS R6.5: Pilot 150 does 6-9 to Stitch in leather, the raw roll). Squadmates
+			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket. Retail bug
+			// C13: the vehicle's damage type was empty, so DT / DR read as 0 (sp16; FINDINGS
+			// R6.5: Pilot 150 did 6-9 to Stitch in leather, the raw roll); fixed: Normal damage
+			// through the target's armour (Actor::onRetailRam). Squadmates
 			// take the full roll too (no friendly-fire scale: R6.5's target was a squadmate).
 			// A "large" unit is rammed only at >= Max Speed / 2; others at any speed. The
 			// vehicle itself takes nothing. FINDINGS R5.1: "critically hit ... smashing him to
@@ -8946,11 +8956,7 @@ void SinglePlayerMode::tick(double time_diff) {
 					float3 push_dir = other->pos() - m_vehicle.pos;
 					combat_text::noteCritical(driver->ref(), other->ref(), cr, 0);
 					driver->applyRetailCritical(*other, cr, push_dir);
-					{
-						Actor::DeliberateHitScope deliberate;
-						other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
-										0.0f, 1.0f);
-					}
+					other->onRetailRam(dmg, float3(), driver->ref());
 					rammed = true;
 				}
 				if(rammed)
@@ -9483,8 +9489,8 @@ void SinglePlayerMode::tick(double time_diff) {
 			// 10000 ms of game time, first at once): a unit with the Glowing One trait
 			// (actor+0xd80 = stats+0x133) gives every unit within 10 tiles (0x421360, radius
 			// 10.0) that does not glow itself (vfunc 0x360 0x56cec0: Glowing One or radiation
-			// >= 400) 2.0 rads via vfunc 0x5e0 (0x57b4c0). 0x57b4c0 scales the amount by
-			// 1 - trunc(radResist / 100), so resistance below 100 % does not help (quirk kept).
+			// >= 400) 2.0 rads via vfunc 0x5e0 (0x57b4c0), scaled by 1 - radResist / 100
+			// (retail bug C15 fixed: retail used trunc(radResist / 100)).
 			// No side, race or robot test.
 			if(hasTrait(rpg, "Glowing One")) {
 				rpg.glowing_aura_accum -= time_diff;
@@ -9799,7 +9805,10 @@ void SinglePlayerMode::tick(double time_diff) {
 				// 0x53f480 every 0.5 s (+0x1a9); in between the last target is kept
 				if(now >= rpg.sentry_next_search) {
 					rpg.sentry_next_search = now + retail_sentry_search_seconds;
-					bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
+					// (retail bug A19 fixed: the commanded target is kept seen or not; an overwatch think
+					// off the unit's turn does not walk, so it keeps retail's seen test)
+					bool cmd_ok =
+						cmd_alive && (!overwatch_think || actor->canSee(commanded, false));
 					std::vector<RetailSentryUnit> attackers, enemies;
 					for(auto aref : rpg.sentry_attackers)
 						if(const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(aref)) {
@@ -9807,6 +9816,7 @@ void SinglePlayerMode::tick(double time_diff) {
 							unit.id = aref.index();
 							unit.alive = !u->isDead() && !u->isDying();
 							unit.visible = unit.alive && actor->canSee(aref, false);
+							unit.ready = unit.visible && actor->retailSentryGateOpen(*u, sentryThreshold(i));
 							unit.gap = gapTo(u);
 							attackers.push_back(unit);
 						}
@@ -9834,6 +9844,8 @@ void SinglePlayerMode::tick(double time_diff) {
 						unit.id = n;
 						unit.hidden_turret = hidden;
 						unit.visible = actor->canSee(other->ref(), false);
+						unit.ready = unit.visible && !hidden &&
+									 actor->retailSentryGateOpen(*other, sentryThreshold(i));
 						float dt = d / world_units_per_retail_tile;
 						unit.dist_sq = dt * dt;
 						enemies.push_back(unit);
@@ -9914,9 +9926,11 @@ void SinglePlayerMode::tick(double time_diff) {
 					int flags = actor->retailAttackFlags(mode, *best_hostile, -1, check);
 					int chance = int(actor->estimateHitChance(w, best_hostile) * 100.0f);
 					float range_tiles = w.range(mode) / world_units_per_retail_tile;
-					auto shot = retailSentryShot(flags, chance, sentryThreshold(i),
-												 best_hostile->ref() == commanded, cmd_alive,
-												 range_tiles, gapTo(best_hostile));
+					bool is_cmd = best_hostile->ref() == commanded;
+					auto shot = retailSentryShot(flags, chance, sentryThreshold(i), is_cmd, cmd_alive,
+												 range_tiles, gapTo(best_hostile),
+												 overwatch_think || !is_cmd ||
+												 actor->canSee(commanded, false));
 					if(shot == RetailSentryShot::none)
 						continue;
 					// past the range / threshold gate: the next think in 0.075 s

@@ -31,6 +31,9 @@ KNOWN = {
     ('chauchat', 'min_dmg'): 'retail Chauchat is 0-0 damage; max_dmg 0 would make FreeFT fall back to '
                              'the impact damage, so FreeFT keeps its own roll',
     ('chauchat', 'max_dmg'): 'see chauchat min_dmg',
+    ('yk42b_pulse_rifle', 'min_str'): ('retail bug I5: prototypePulseRifle.ent has no Requirements '
+                                       '(the only player weapon without one) but its description '
+                                       'says "Min ST: 3."; FreeFT uses 3', '3'),
 }
 # FreeFT damage types allowed for a retail base damage type ('normal' = any physical type)
 PHYSICAL = {'bullet', 'bludgeoning', 'slashing', 'piercing'}
