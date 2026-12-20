@@ -16,8 +16,11 @@ Brotherhood of Steel, version 1.27**:
   the retail screens and with the retail rules.
 * The rules come from the retail data files, the manual, measurements of the retail game and the
   retail executable (BOS.exe). Code comments give the BOS.exe address a rule comes from.
-* **Retail quirks and bugs are kept on purpose.** Behaviour that looks odd but is what 1.27 does
-  counts as parity. FreeFT features that retail does not have were removed.
+* **This branch, `retail-bugfix-1.0.0`, fixes the bugs that shipped in retail.** Everything
+  else plays exactly like 1.27. Each fix, and each retail bug left as it is, is listed in
+  [docs/retail-bugfixes.md](docs/retail-bugfixes.md); the full bug list is
+  [docs/retail-bugs.md](docs/retail-bugs.md). Odd but deliberate retail design is kept. FreeFT
+  features that retail does not have were removed.
 * The known differences from retail are listed in
   [docs/retail-parity.md](docs/retail-parity.md).
 
@@ -26,6 +29,7 @@ Brotherhood of Steel, version 1.27**:
 | Branch | What it is |
 |---|---|
 | `retail-parity` | The retail-exact line. It behaves like 1.27, bugs included. Releases are tagged `retail-parity-vX.Y.Z`; the first is `retail-parity-v1.0.0`. |
+| `retail-bugfix-1.0.0` | This branch: `retail-parity-v1.0.0` with retail's bugs fixed ([docs/retail-bugfixes.md](docs/retail-bugfixes.md)). Released as `retail-bugfix-v1.0.0`. |
 | `main` | Starts at the same point as `retail-parity` and goes on with fixes for retail bugs, so it will differ from 1.27 where 1.27 is broken. |
 
 Both lines are published. Tags from before this split were removed.

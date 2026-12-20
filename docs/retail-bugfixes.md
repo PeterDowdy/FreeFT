@@ -1,6 +1,6 @@
 # Retail bug fixes (retail-bugfix line)
 
-The `retail-bugfix` line is the retail-parity port (`retail-parity-v1.0.0`) with the bugs that
+The `retail-bugfix` line (branch `retail-bugfix-1.0.0`, release `retail-bugfix-v1.0.0`) is the retail-parity port (`retail-parity-v1.0.0`) with the bugs that
 shipped in retail Fallout Tactics 1.27 fixed. Everything that is not listed here still behaves
 exactly as retail does ([retail-parity.md](retail-parity.md)).
 
@@ -8,6 +8,10 @@ A "bug" here is something retail implemented that does not work as evidently int
 formula or sign, a check that can never pass, a lookup that misses, a counter counted twice.
 Odd but deliberate design stays as it is, for example no XP carry-over in multiplayer (MP is
 point-buy) and the unwearable DevilThorn Coat (an easter egg).
+
+Of the 90 bugs in [retail-bugs.md](retail-bugs.md), 77 are fixed (five of them needed no new
+code: the port already behaved as intended) and 13 are left as retail, with the reason, under
+"Not fixed" at the end.
 
 Each row: the retail bug, what this line does instead, and the test that checks it.
 

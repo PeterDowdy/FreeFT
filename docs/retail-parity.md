@@ -3,6 +3,10 @@
 This port aims to play exactly like retail Fallout Tactics: Brotherhood of Steel 1.27. This page
 says what that means, where the rules come from, and which known differences are left.
 
+On the `retail-bugfix-1.0.0` branch the bugs that shipped in retail are fixed; that branch's
+changes from this page are listed in [retail-bugfixes.md](retail-bugfixes.md). Everything else
+here applies to both lines.
+
 ## Rules of the port
 
 * **Retail behaviour wins.** Where FreeFT and 1.27 differ, the port does what 1.27 does.
@@ -10,8 +14,9 @@ says what that means, where the rules come from, and which known differences are
   critical-table column-walk bug, the completed-missions count raised twice, no
   XP carried over between multiplayer games, the left-arm-only cripple term, the Chauchat's 0-0
   damage, the empty mission 1 failure text, and the
-  uninitialised HP drawn for faces in world-map saves. Fixes for retail bugs go
-  to `main`, never to `retail-parity`.
+  uninitialised HP drawn for faces in world-map saves. On `retail-parity` all of these
+  are kept; fixes for retail bugs go to `retail-bugfix-1.0.0` and `main`, never to
+  `retail-parity`.
 * **FreeFT-only features are removed.** Examples: FreeFT's mechanic screen and vehicle fuel,
   free roaming / camping / terrain on the world map, the ending-choice dialog, the synthetic
   mission debrief, FreeFT's toolbar, hotkeys, key hints and overlay labels, options retail does
