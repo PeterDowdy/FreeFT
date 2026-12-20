@@ -22,6 +22,8 @@
 #include "game/trigger_vm.h"
 #include "game/single_player_mode.h"
 #include "game/save_info.h"
+#include <fstream>
+#include <sstream>
 #include "game/world_map.h"
 #include "game/turret.h"
 #include "game/world.h"
@@ -3100,6 +3102,79 @@ int testMissionEnding(const string &map_name) {
 	return ok ? 0 : 1;
 }
 
+// mp29: the overwatch armed flag (+0xfe8) is part of retail's actor stream (0x572a20, actor
+// vfunc 0x824, written by the entity registry save 0x5eb1c0 / read by 0x5eae50), so a save
+// keeps it: save version 7 writes <overwatch>; a save without the tag (version <= 6) loads it
+// disarmed
+int testMp29OverwatchSave(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	auto enter = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto armedAfterLoad = [&](const string &slot, bool &loaded) {
+		string loaded_map;
+		loaded = SinglePlayerMode::loadCampaignSlot(slot, loaded_map) && loaded_map == map_name;
+		auto world = enter();
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+		SoldierRPG *rpg = pc ? sp->soldierRPGForEntity(pc->entityRef()) : nullptr;
+		return rpg && rpg->overwatch;
+	};
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	const string slot = "mp29_overwatch_check", old_slot = "mp29_overwatch_old";
+	bool written = false;
+	{
+		auto world = enter();
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+		SoldierRPG *rpg = pc ? sp->soldierRPGForEntity(pc->entityRef()) : nullptr;
+		if(!rpg) {
+			check(false, "a squad member");
+			state = saved_state;
+			return failures;
+		}
+		rpg->overwatch = true;
+		written = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+	}
+	check(written, "a save with overwatch armed");
+	string text;
+	{
+		std::ifstream in(saveFilePath(slot));
+		std::stringstream ss;
+		ss << in.rdbuf();
+		text = ss.str();
+	}
+	check(current_save_version == 7 && text.find("<overwatch>1</overwatch>") != string::npos,
+		  "save version 7 writes the armed flag (0x572a20: +0xfe8)");
+	bool loaded = false;
+	bool armed = armedAfterLoad(slot, loaded);
+	check(loaded && armed, "load: overwatch still armed");
+	// an older save: no tag -> disarmed (0x56aa17 zeroes it)
+	{
+		string old = text;
+		for(size_t pos; (pos = old.find("      <overwatch>1</overwatch>\n")) != string::npos;)
+			old.erase(pos, strlen("      <overwatch>1</overwatch>\n"));
+		std::ofstream out(saveFilePath(old_slot));
+		out << old;
+	}
+	armed = armedAfterLoad(old_slot, loaded);
+	check(loaded && !armed, "a save without the flag (version <= 6) loads disarmed");
+	std::error_code ec;
+	std::filesystem::remove(saveFilePath(slot), ec);
+	std::filesystem::remove(saveFilePath(old_slot), ec);
+	state = saved_state;
+	return failures;
+}
+
 // fin28: the SentryAI commanded target (+0x1bd) outside CTB and retail overwatch. The attack
 // command sets it only in CTB (0x546760 -> 0x2e0 with world+0x427 == 0); in TB / ITB the think
 // 0x53df00 does nothing on the unit's turn (0x7fc) and runs off it only with overwatch armed
@@ -5435,6 +5510,7 @@ int main(int argc, char **argv) {
 			failures += testFin22MoveReserve(argv[a + 1]);
 			failures += testFin24AITurn(argv[a + 1]);
 			failures += testFin28CommandedTarget(argv[a + 1]);
+			failures += testMp29OverwatchSave(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--encounters") == 0 && a + 1 < argc) {

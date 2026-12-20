@@ -640,6 +640,10 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 				list.push_back(source);
 		}
 	}
+	// mp29: the MP server's SentryAI attackers list (0x54c5b3 -> 0x53ef80, the same unit code)
+	if(!sp && !isClient() && source && source != ref() && world())
+		if(GameMode *mode = world()->gameMode())
+			mode->onUnitHit(ref(), source);
 	if(damage > 0.0f && sp) {
 		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
 	}
@@ -1305,7 +1309,15 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		// climbing rate); the stop 0x55cf90 leaves the unit hanging there and its idle
 		// animation is Climb (0x542ac0). The next move starts from the ladder
 		// (LadderMap::hangingPath).
-		if(sp && !isClient() && !sp->payMoveStep(ref(), walked, ap_reserve, climbing)) {
+		// mp29: the MP server's turn-based games pay the same way (GameMode::payUnitMoveStep)
+		bool step_paid = true;
+		if(!isClient()) {
+			if(sp)
+				step_paid = sp->payMoveStep(ref(), walked, ap_reserve, climbing);
+			else if(GameMode *mode = world() ? world()->gameMode() : nullptr)
+				step_paid = mode->payUnitMoveStep(ref(), walked, ap_reserve, climbing);
+		}
+		if(!step_paid) {
 			path_pos = prev_path_pos;
 			if(on_ladder)
 				setPos(float3(int3(pos() + float3(0.5f, 0.5f, 0.5f))));

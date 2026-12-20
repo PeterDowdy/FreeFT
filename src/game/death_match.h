@@ -90,6 +90,21 @@ class DeathMatch {
 	virtual double turnTimeRemaining() const { return 0.0; }
 	virtual float activeTurnAp() const { return 0.0f; }
 	virtual float clientTurnAp(int client_id) const { return 0.0f; }
+	// mp29: a unit's SentryAI state as the server keeps it (Squad 0x4e0130 gives every unit of a
+	// human squad one, no MP test): mode +0x1ad (0 Off, 1 Defensive, 2 Aggressive), accuracy
+	// threshold level (sentryThresholdPercent, +0x1b1), Defensive alert (the flashing tab) and
+	// overwatch armed (actor +0xfe8)
+	struct SentryView {
+		int mode = 0, threshold = 2;
+		bool alert = false, armed = false;
+		int ap = -1, max_ap = -1; // the server's AP of the unit (whole points; -1: unknown)
+		bool operator==(const SentryView &) const = default;
+	};
+	virtual SentryView sentryView(EntityRef) const { return {}; }
+	// Turn-based game: whether it is the unit's own turn (vfunc 0x7fc = 0x570be0: its side's
+	// turn and the unit has not ended its own turn, e.g. by arming overwatch). Always true
+	// outside turn-based games.
+	virtual bool unitOwnTurn(EntityRef) const { return true; }
 	virtual int pointBudget() const { return 5000; }
 	// Retail server options (line of sight, time of day, team observer, ...)
 	virtual const MpServerOptions &serverOptions() const {
@@ -164,8 +179,6 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr double ctf_flag_return_delay = 30.0;
 	static constexpr double rematch_delay = 10.0;
 	static constexpr double turn_duration = 20.0;
-	static constexpr float max_turn_ap = 10.0f;
-	static constexpr float move_ap_cost = 2.0f;
 	static constexpr float attack_ap_cost = 4.0f;
 
 	using AdminCallback = std::function<bool(int client_id, bool ban, const string &reason)>;
@@ -256,7 +269,27 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// think 0x53df00 then shoots it (commanded first in 0x53f480, before the Off test). A move,
 	// pick-up or use command clears it (0x576c8a -> 0x2c4); an attack replaces it.
 	void setCommandedTarget(EntityRef unit, const AttackOrder &);
-	void clearCommandedTarget(EntityRef unit) { m_commanded.erase(unit); }
+	// (0x2c4 = 0x53edb0 also drops the current target +0x1b9)
+	void clearCommandedTarget(EntityRef unit) {
+		m_commanded.erase(unit);
+		if(auto it = m_sentry.find(unit); it != m_sentry.end())
+			it->second.target = EntityRef();
+	}
+	// mp29: the sentry commands (dispatcher 0x0e mode -> brain 0x2c8, 0x0f accuracy -> 0x2d0;
+	// no MP or TB test there: retail's HUD / keys only send them outside TB, 0x49eb60) and the
+	// overwatch command (0x20, dispatcher 0x576819: TB / ITB, full AP, arms +0xfe8 and ends the
+	// unit's turn, 0x5072c0). Return the refusal line for the client (empty when done).
+	string setMpSentry(int client_id, EntityRef unit, int mode, int threshold_level);
+	string mpOverwatch(int client_id, EntityRef unit);
+	SentryView sentryView(EntityRef) const override;
+	bool unitOwnTurn(EntityRef) const override;
+	// SentryAI attackers list (0x53ef80), overwatch disarm by the attack (0x54dc40, no Twitch
+	// Gamer roll in MP), the TB step AP of a move (0x55ba20)
+	void onUnitHit(EntityRef victim, EntityRef source) override;
+	void onUnitAttackFired(EntityRef unit) override;
+	bool payUnitMoveStep(EntityRef unit, float step_dist, float reserve, bool climb) override;
+	// The unit's AP: CTB (regenerated) and TB (refilled when its squad's turn starts)
+	float unitAP(EntityRef unit) const;
 	EntityRef commandedTarget(EntityRef unit) const {
 		auto it = m_commanded.find(unit);
 		return it == m_commanded.end() ? EntityRef() : it->second.target;
@@ -542,17 +575,35 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 
 	std::map<int, ClientInfo> m_client_infos;
 	std::map<int, int> m_team_overrides;
-	std::map<int, float> m_client_turn_ap;
-	// Real-time (CTB) MP: per-soldier action points, regenerated at net ctbSpeed (ap_regen %)
+	// Per-soldier action points (actor +0x289): CTB regenerates them at net ctbSpeed (ap_regen
+	// %); turn-based games (mp29) refill them when the soldier's squad's turn starts (0x509bd0)
+	// and charge each move step (0x55ba20) and attack from them
 	std::map<EntityRef, float> m_ctb_ap;
+	float &unitAPSlot(const Actor &);
 	void tickCtbAP(double time_diff);
 	struct MpCommanded {
 		EntityRef target;
 		int aim_zone = 0; // the command's aim location (0x2e0 -> +0x1b5 when non-zero)
-		double next_think = 0.0, next_pursue = 0.0;
 	};
 	std::map<EntityRef, MpCommanded> m_commanded;
-	void tickCommandedTargets();
+	// mp29: the rest of each unit's SentryAI (+0x1ad mode, +0x1b1 accuracy, +0x1b9 target,
+	// +0x1c5 attackers, think / search / walk-up timers +0x171 / +0x1a9 / +0x1a5), the overwatch
+	// flag (+0xfe8) and the unit's turn bit (+0xb2 0x40, cleared by 0x5072c0)
+	struct MpSentry {
+		int mode = 0;	   // 0x53de60: Off
+		int threshold = 2; // 33 %
+		bool alert = false, armed = false, turn_done = false;
+		EntityRef target;
+		vector<EntityRef> attackers;
+		double next_think = 0.0, next_search = 0.0, next_pursue = 0.0;
+	};
+	std::map<EntityRef, MpSentry> m_sentry;
+	std::map<int, vector<pair<EntityRef, SentryView>>> m_sentry_sent;
+	void tickMpSentries();
+	void sendSentryState(int client_id, bool force);
+	// Squad TB: a unit's turn ended (overwatch, a long skill); the squad's turn passes when no
+	// living unit has its turn left (0x5072c0)
+	void endUnitTurn(EntityRef unit);
 	// Retail natural healing in multiplayer (0x4fc84e: period 30 s when world+0x7c9 is set)
 	double m_natural_heal_clock = 0.0;
 	void tickNaturalHealing(double time_diff);
@@ -669,6 +720,12 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 		string effects;
 	};
 	const PcSheet *pcSheet(EntityRef) const;
+	// mp29: the sentry / overwatch commands of the HUD and keys (DeathMatchServer::setMpSentry /
+	// mpOverwatch) and the server's SentryAI state of the own soldiers
+	void sendSentry(EntityRef unit, int mode, int threshold_level);
+	void sendOverwatch(EntityRef unit);
+	SentryView sentryView(EntityRef) const override;
+	bool unitOwnTurn(EntityRef) const override;
 	// The sheet this client sent for one of its own soldiers (the Skilldex values), else null
 	const CustomSoldierDef *ownSoldierDef(EntityRef) const;
 
@@ -716,6 +773,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	vector<CustomSoldierDef> m_own_defs; // sheets sent with submitSquad, in PC order
 	vector<PcSheet> m_pc_sheets;
 	int m_steal_caught = 0;
+	std::map<EntityRef, SentryView> m_sentry_views;
 };
 
 // MP natural-heal rate (0x57c770): the sheet's healRate with the unit's radiation level (rads)

@@ -2706,7 +2706,7 @@ static void testSave9SaveHeader() {
 	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
 				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
 	auto parsed = parseSaveHeader(text, true);
-	CHECK(parsed.version == current_save_version && current_save_version == 6);
+	CHECK(parsed.version == current_save_version && current_save_version == 7);
 	CHECK(parsed.description == header.description && parsed.leader == "Mick");
 	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
 	CHECK(parsed.faces == header.faces);
@@ -6866,6 +6866,53 @@ static void testFin28CommandedTargetOverwatch() {
 	printf("  PASS\n");
 }
 
+static void testMp29SentryOverwatchMp() {
+	printf("Testing mp29 MP sentry / overwatch rules (0x49eb60, 0x576819, 0x55ba20, 0x572a20)...\n");
+	using namespace game;
+	// overwatch arms only with full AP (dispatcher 0x576819: AP / max AP >= 1.0)
+	CHECK(retailOverwatchArms(8.0f, 8.0f));
+	CHECK(retailOverwatchArms(7.995f, 8.0f));
+	CHECK(!retailOverwatchArms(7.0f, 8.0f));
+	CHECK(!retailOverwatchArms(0.0f, 0.0f));
+	// a step's AP, the same in SP and MP TB (0x55ba20): stance rate, climbing first, Tunnel Rat
+	// prone at the standing rate, Bonus Move 20 % per rank
+	CHECK(std::abs(retailMoveStepCost(3.0f, 0, false, false, 0) - 2.0f) < 1e-4f);
+	CHECK(std::abs(retailMoveStepCost(3.0f, 1, false, false, 0) - 3.0f * 20.0f / 17.0f) < 1e-3f);
+	CHECK(std::abs(retailMoveStepCost(2.0f, 2, false, true, 0) - retailMoveStepCost(2.0f, 0, false, false, 0)) < 1e-5f);
+	CHECK(std::abs(retailMoveStepCost(2.0f, 2, true, false, 0) - 2.0f * retailMoveAPPerTile(retail_move_climb)) < 1e-5f);
+	CHECK(std::abs(retailMoveStepCost(3.0f, 0, false, false, 2) - 2.0f / 1.4f) < 1e-4f);
+	CHECK(retailMoveStepCost(-1.0f, 0, false, false, 0) == 0.0f);
+	// MP TB pays steps from the unit's own AP and stops the walk without enough (no auto-advance)
+	auto step = retailMoveStep(1.0f, 8.0f, 2.0f, 0.0f);
+	CHECK(!step.walk);
+	// the MP state the server sends per soldier compares by value (changes only are sent)
+	DeathMatch::SentryView a, b;
+	CHECK(a == b && a.mode == 0 && a.threshold == 2 && !a.armed && a.ap == -1);
+	b.armed = true;
+	CHECK(!(a == b));
+	// the overwatch flag is saved (actor stream 0x572a20, +0xfe8): save version 7
+	CHECK(current_save_version == 7);
+	// 0x6088d0 clamps only the sum (base + modifiers) to [1, racial max + 2], not the stored
+	// base: a stored base above races.txt statbase max (an ST 11 premade) is kept, and a chem's
+	// +2 / -2 comes back to it (it lost a point per stage before)
+	{
+		SoldierRPG rpg;
+		rpg.race = "human";
+		int cap = retail::raceRules("human").stat_max[0];
+		rpg.str = cap + 1;
+		SinglePlayerMode::clampRacialStats(rpg);
+		CHECK(rpg.str == cap + 1);
+		rpg.str = cap + 4;
+		SinglePlayerMode::clampRacialStats(rpg);
+		CHECK(rpg.str == cap + 2);
+		rpg.str = 0;
+		SinglePlayerMode::clampRacialStats(rpg);
+		CHECK(rpg.str == 1);
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6984,6 +7031,7 @@ int main() {
 	testUi27CreatorTraitSpecial();
 	testUi27ChrListAndTextCentring();
 	testFin28CommandedTargetOverwatch();
+	testMp29SentryOverwatchMp();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -101,6 +101,8 @@ void Actor::retailAttackFired(const AttackOrder &order) {
 		return;
 	if(auto *sp = SinglePlayerMode::activeInstance())
 		sp->onRetailAttack(ref(), commandAttackAPCost(order));
+	else if(GameMode *mode = world() ? world()->gameMode() : nullptr)
+		mode->onUnitAttackFired(ref()); // mp29: the MP server (overwatch disarm)
 }
 
 // AP of an attack command as the click charged it (SinglePlayerMode::weaponAPCost)

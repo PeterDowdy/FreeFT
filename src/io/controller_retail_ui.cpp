@@ -793,15 +793,16 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return true;
 	}
 	if(fn == "sentryOff" || fn == "sentryScout" || fn == "sentryOn") {
-		if(!sp)
-			return true;
-		CombatMode cm = sp->combatMode();
-		if(fn == "sentryOn" && (cm == CombatMode::turn_based || cm == CombatMode::itb)) {
-			// help_text: overwatch = "Enter Overwatch Mode (/)" replaces sentry in TB
+		// mp29: the same keys in MP (key handler 0x4734f0 has no MP test for them)
+		if(fn == "sentryOn" && retailSentryCommandsBlocked()) {
+			// help_text: overwatch = "Enter Overwatch Mode (/)" replaces sentry in TB (0x49ec70)
 			if(!blocked())
-				sp->toggleOverwatch();
+				retailOverwatch();
 			return true;
 		}
+		// 0x49eb60: nothing in TB / ITB
+		if(retailSentryCommandsBlocked())
+			return true;
 		// Per-character sentry (catalogue §3.14): applies to the selected soldiers
 		retailSetSentry(fn == "sentryOff" ? 0 : fn == "sentryScout" ? 1 : 2);
 		const char *key = fn == "sentryOff" ? "sentry1" : fn == "sentryScout" ? "sentry2" : "sentry3";

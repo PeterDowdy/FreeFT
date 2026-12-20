@@ -343,7 +343,10 @@ string HostSetupDialog::optionValue(int row, const net::ServerConfig &m_config) 
 	case row_map:
 		return {}; // drawn as the mission block below the row
 	case row_turn_based:
-		return m_config.m_turn_based ? text("optionsGame_turnBased_on", "Individual") :
+		// mp29: FreeFT's MP turn-based game is retail's Squad mode (world+0x427 = 2: each player's
+		// squad moves at once, 0x509480); retail's Individual mode (one unit at a time) is not
+		// implemented, so the row names what the game does
+		return m_config.m_turn_based ? text("optionsGame_turnBased_team", "Squad") :
 									   text("optionsGame_turnBased_off", "Off (CTB)");
 	case row_los: {
 		static const char *keys[] = {"optionsNet_LOS_squad", "optionsNet_LOS_team",

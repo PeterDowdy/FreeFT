@@ -931,6 +931,19 @@ float retailAddAP(float ap, float delta, float max_ap) {
 	return v < 0.05f ? 0.0f : v;
 }
 
+float retailMoveStepCost(float tiles, int stance, bool climb, bool tunnel_rat, int bonus_move) {
+	if(climb)
+		stance = retail_move_climb;
+	else if(stance == 2 && tunnel_rat)
+		stance = 0;
+	float cost = std::max(0.0f, tiles) * retailMoveAPPerTile(stance);
+	if(bonus_move > 0)
+		cost /= 1.0f + 0.2f * float(bonus_move);
+	return cost;
+}
+
+bool retailOverwatchArms(float ap, float max_ap) { return max_ap > 0.0f && ap + 0.01f >= max_ap; }
+
 RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve) {
 	RetailMoveStep out;
 	out.ap = ap;

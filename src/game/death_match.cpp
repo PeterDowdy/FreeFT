@@ -24,6 +24,14 @@
 
 namespace game {
 
+static float ctbMaxAP(const Actor &actor) {
+	// Retail AP: 5 + AG / 2 (character_rules.h); actors without a sheet: 10 (UNDOCUMENTED)
+	if(const SoldierRPG *sheet = actor.combatSheet())
+		return float(max(1, retailDerivedStats(*sheet).max_ap));
+	return 10.0f;
+}
+
+
 namespace {
 	constexpr int kClientMsgFireVehicleCannon = 1;
 	constexpr int kClientMsgDismountVehicle = 2;
@@ -38,12 +46,15 @@ namespace {
 	constexpr int kClientMsgLevelUp = 11; // character screen DONE {pc, n, actions}
 	constexpr int kClientMsgSay = 12; // Say: bar (retail 0x12e) {speaker, text}
 	constexpr int kClientMsgUseBackpackItem = 13; // inventory USE {user, index, proto id}
+	constexpr int kClientMsgSentry = 14;	// mp29: commands 0x0e / 0x0f {unit, mode, threshold}
+	constexpr int kClientMsgOverwatch = 15; // mp29: command 0x20 {unit}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
 	constexpr int kServerMsgGameSetup = -102;
 	constexpr int kServerMsgPcState = -103; // own soldiers: XP, points, game sheet, caught
 	constexpr int kServerMsgSay = -104; // relayed Say: {client, nick, speaker, text}
+	constexpr int kServerMsgSentry = -105; // mp29: own soldiers' SentryAI {n, unit, mode, ...}
 	constexpr size_t kMaxChatLog = 50;
 
 	void pushChatLine(std::deque<string> &log, const string &line) {
@@ -439,10 +450,15 @@ bool DeathMatchServer::updateRetailAssault(double time_diff) {
 }
 
 float DeathMatchServer::clientTurnAp(int client_id) const {
+	// mp29: the squad's AP left (each soldier has its own, actor +0x289)
 	if(!m_turn_based || client_id < 0)
 		return 0.0f;
-	auto it = m_client_turn_ap.find(client_id);
-	return it != m_client_turn_ap.end() ? it->second : 0.0f;
+	float sum = 0.0f;
+	if(auto cit = m_clients.find(client_id); cit != m_clients.end())
+		for(const auto &pc : cit->second.pcs)
+			if(const Actor *a = m_world.refEntity<Actor>(pc.entityRef()); a && !a->isDead())
+				sum += unitAP(pc.entityRef());
+	return sum;
 }
 
 int DeathMatchServer::effectiveScoreLimit() const {
@@ -1040,7 +1056,9 @@ void DeathMatchServer::resetMatch() {
 	m_rematch_timer = 0.0;
 	m_active_turn_client = -1;
 	m_turn_timer = turnTimeLimit();
-	m_client_turn_ap.clear();
+	m_ctb_ap.clear();
+	m_sentry.clear();
+	m_commanded.clear();
 	m_winner_text.clear();
 	m_winner_team = m_winner_client = -1;
 
@@ -1288,7 +1306,17 @@ void DeathMatchServer::advanceTurn() {
 	// 0x5074ee / 0x507820: the clock gets 7 s / groups on every turn pass
 	m_clock.turnPass((int)candidates.size());
 	m_world.setRetailClock(m_clock.clock_ms);
-	m_client_turn_ap[m_active_turn_client] = max_turn_ap;
+	// mp29: 0x509bd0, the squad's turn starts: every soldier gets its own full AP (retail TB uses
+	// the characters' real AP, game.turnBasedMulti), its turn bit back (+0xb2 0x40) and
+	// overwatch disarmed (0x808(0))
+	if(auto cit = m_clients.find(m_active_turn_client); cit != m_clients.end())
+		for(const auto &pc : cit->second.pcs)
+			if(const Actor *a = m_world.refEntity<Actor>(pc.entityRef()); a && !a->isDead()) {
+				unitAPSlot(*a) = ctbMaxAP(*a);
+				auto &sentry = m_sentry[pc.entityRef()];
+				sentry.armed = false;
+				sentry.turn_done = false;
+			}
 	// 0x509bd0 -> 0x50a10d: in MP the squad gets its held kill XP when its turn starts
 	flushKillXPPool(m_active_turn_client);
 
@@ -1297,9 +1325,8 @@ void DeathMatchServer::advanceTurn() {
 		(c && !c->nick_name.empty()) ? c->nick_name : format("Player%", m_active_turn_client);
 	string line =
 		turnTimeLimit() > 0.0 ?
-			format("[TURN] %'s turn (%s, % AP) - type /endturn to finish.", nick,
-				   (int)turnTimeLimit(), (int)max_turn_ap) :
-			format("[TURN] %'s turn (% AP) - type /endturn to finish.", nick, (int)max_turn_ap);
+			format("[TURN] %'s turn (%s) - type /endturn to finish.", nick, (int)turnTimeLimit()) :
+			format("[TURN] %'s turn - type /endturn to finish.", nick);
 	pushChatLine(m_chat_log, line);
 	broadcastChatLine(line);
 	replicateMatchState(-1);
@@ -1775,7 +1802,7 @@ void DeathMatchServer::tick(double time_diff) {
 	m_server_clock += time_diff;
 	if(!m_turn_based)
 		tickCtbAP(time_diff);
-	tickCommandedTargets();
+	tickMpSentries();
 	tickNaturalHealing(time_diff);
 	tickSneak();
 	tickMpTraps(time_diff);
@@ -2454,9 +2481,11 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 		return false;
 	if(m_turn_based && m_active_turn_client >= 0 && client_id != m_active_turn_client)
 		return false;
+	Actor *tb_shooter = nullptr; // mp29: TB pays the cannon from the driver's own AP
 	if(m_turn_based && m_active_turn_client == client_id) {
-		auto ap_it = m_client_turn_ap.find(client_id);
-		float cur_ap = ap_it != m_client_turn_ap.end() ? ap_it->second : max_turn_ap;
+		if(auto dit = m_vehicle_drivers.find(client_id); dit != m_vehicle_drivers.end())
+			tb_shooter = m_world.refEntity<Actor>(dit->second);
+		float cur_ap = tb_shooter ? unitAP(tb_shooter->ref()) : 0.0f;
 		if(cur_ap < attack_ap_cost) {
 			sendSystemMessage(client_id,
 							  format("Not enough AP for cannon (% / % AP).", (int)cur_ap,
@@ -2544,15 +2573,10 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 		m_world.replicateSound(explode_snd, impact_pos, SoundType::explosion);
 
 	replicateClientInfo(client_id, -1);
-	if(m_turn_based && m_active_turn_client == client_id) {
-		auto ap_it = m_client_turn_ap.find(client_id);
-		float &ap = (ap_it != m_client_turn_ap.end()) ? ap_it->second :
-														(m_client_turn_ap[client_id] = max_turn_ap);
+	if(m_turn_based && m_active_turn_client == client_id && tb_shooter) {
+		float &ap = unitAPSlot(*tb_shooter);
 		ap = max(0.0f, ap - attack_ap_cost);
-		if(ap <= 0.0f)
-			advanceTurn();
-		else
-			replicateMatchState(-1);
+		replicateMatchState(-1);
 	}
 	return true;
 }
@@ -2660,29 +2684,16 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(!owns_actor)
 				return;
 
-			float ap_cost = 0.0f;
-			OrderTypeId otype = order->typeId();
-			if(otype == OrderTypeId::move || otype == OrderTypeId::track)
-				ap_cost = move_ap_cost;
-			else if(otype == OrderTypeId::attack)
-				ap_cost = attack_ap_cost;
-
-			auto ap_it = m_client_turn_ap.find(source_id);
-			float &ap = (ap_it != m_client_turn_ap.end()) ?
-							ap_it->second :
-							(m_client_turn_ap[source_id] = max_turn_ap);
-			if(ap_cost > 0.0f && ap < ap_cost) {
-				sendSystemMessage(source_id,
-								  format("Not enough AP (% / % required).", (int)ap, (int)ap_cost));
+			// mp29: retail TB uses the soldiers' own AP (game.turnBasedMulti): moves pay each
+			// step as it is taken (0x55ba20, payUnitMoveStep), an attack its weapon mode's AP;
+			// a soldier whose turn ended (overwatch, 0x5072c0) takes no orders. A TB attack
+			// command neither sets nor clears the commanded target (0x546760, CTB only).
+			if(!unitOwnTurn(actor_ref)) {
+				sendSystemMessage(source_id, "It is not this soldier's turn.");
 				return;
 			}
-			if(sendOrder(std::move(order), actor_ref) && ap_cost > 0.0f) {
-				ap = max(0.0f, ap - ap_cost);
-				if(ap <= 0.0f)
-					advanceTurn();
-				else
-					replicateMatchState(-1);
-			}
+			if(payCtbAP(source_id, actor_ref, *order) && sendOrder(std::move(order), actor_ref))
+				replicateMatchState(-1);
 			return;
 		}
 		// Retail MP is Continuous Turn Based: attacks cost the weapon's AP and AP regenerate
@@ -2837,6 +2848,20 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				sr.unpack(inv_idx);
 				sr >> proto_id;
 				string msg = useMpBackpackItem(source_id, user, inv_idx, proto_id);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgSentry && !sr.atEnd()) {
+				EntityRef unit;
+				int mode = -1, threshold = -1;
+				unit.load(sr);
+				sr.unpack(mode, threshold);
+				string msg = setMpSentry(source_id, unit, mode, threshold);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgOverwatch && !sr.atEnd()) {
+				EntityRef unit;
+				unit.load(sr);
+				string msg = mpOverwatch(source_id, unit);
 				if(!msg.empty())
 					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgLevelUp && !sr.atEnd()) {
@@ -3255,7 +3280,7 @@ void DeathMatchServer::onClientDisconnected(int client_id) {
 	GameModeServer::onClientDisconnected(client_id);
 	m_client_infos.erase(client_id);
 	m_team_overrides.erase(client_id);
-	m_client_turn_ap.erase(client_id);
+	m_sentry_sent.erase(client_id);
 	m_vehicle_drivers.erase(client_id);
 	m_vehicle_driver_last_hp.erase(client_id);
 	m_vehicle_ram_cooldowns.erase(client_id);
@@ -3408,6 +3433,23 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				sr >> sheet.effects;
 			}
 			m_pc_sheets = std::move(sheets);
+		} else if(client_id == kServerMsgSentry) {
+			int count = clamp(decodeInt(sr), 0, 6);
+			std::map<EntityRef, SentryView> views;
+			for(int i = 0; i < count && !sr.atEnd(); i++) {
+				EntityRef ref;
+				ref.load(sr);
+				SentryView view;
+				view.mode = clamp(decodeInt(sr), 0, 2);
+				view.threshold = clamp(decodeInt(sr), 0, sentry_threshold_count - 1);
+				int flags = decodeInt(sr);
+				view.alert = flags & 1;
+				view.armed = flags & 2;
+				view.ap = clamp(decodeInt(sr), -1, 99);
+				view.max_ap = clamp(decodeInt(sr), -1, 99);
+				views[ref] = view;
+			}
+			m_sentry_views = std::move(views);
 		} else if(client_id == kServerMsgSay) {
 			if(!sr.atEnd()) {
 				int speaker_client = decodeInt(sr);
@@ -3763,18 +3805,17 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	float ap = repair ? float(ap_cost::repair()) :
 					   float(max(1, (doctor ? ap_cost::doctor() : ap_cost::firstAid()) -
 										2 * retailPerkRank(*rpg, "Stat!")));
-	if(m_turn_based) {
-		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
-			return "";
-		auto ap_it = m_client_turn_ap.find(client_id);
-		float &left = ap_it != m_client_turn_ap.end() ? ap_it->second :
-														(m_client_turn_ap[client_id] = max_turn_ap);
+	if(m_turn_based && ((m_active_turn_client >= 0 && client_id != m_active_turn_client) ||
+						!unitOwnTurn(medic_ref)))
+		return "";
+	{
+		// mp29: the medic's own AP in TB too; a long skill with fewer AP takes them all and, in
+		// TB, ends the unit's turn (0x5705f4 -> 0x5072c0)
+		float &left = unitAPSlot(*medic);
+		bool short_ap = left + 0.001f < ap;
 		left = max(0.0f, left - ap);
-	} else {
-		auto it = m_ctb_ap.find(medic_ref);
-		if(it == m_ctb_ap.end())
-			it = m_ctb_ap.emplace(medic_ref, ctbMaxAP(*medic)).first;
-		it->second = max(0.0f, it->second - ap);
+		if(m_turn_based && short_ap)
+			endUnitTurn(medic_ref);
 	}
 
 	// Kit: First Aid Kit 5 uses, Doctor's Bag 4 (the kit in a hand in retail, 0x548474)
@@ -4130,12 +4171,6 @@ const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 
 namespace game {
 
-static float ctbMaxAP(const Actor &actor) {
-	// Retail AP: 5 + AG / 2 (character_rules.h); actors without a sheet: 10 (UNDOCUMENTED)
-	if(const SoldierRPG *sheet = actor.combatSheet())
-		return float(max(1, retailDerivedStats(*sheet).max_ap));
-	return 10.0f;
-}
 
 void DeathMatchServer::tickCtbAP(double time_diff) {
 	// Same base rate as single player CTB (a full pool in ~7 s at ctbSpeed 1, measured in SP:
@@ -4219,7 +4254,7 @@ int mpNaturalHealRate(const SoldierRPG &sheet, int rads) {
 }
 
 void DeathMatchServer::refundCtbAttackAP(EntityRef actor_ref, const Order &order) {
-	if(m_turn_based || order.typeId() != OrderTypeId::attack)
+	if(order.typeId() != OrderTypeId::attack)
 		return;
 	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
 	auto it = m_ctb_ap.find(actor_ref);
@@ -4232,8 +4267,9 @@ void DeathMatchServer::refundCtbAttackAP(EntityRef actor_ref, const Order &order
 }
 
 bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order &order) {
+	// CTB movement is free (Manual p.29); TB moves pay each step (payUnitMoveStep)
 	if(order.typeId() != OrderTypeId::attack)
-		return true; // CTB movement is free (Manual p.29)
+		return true;
 	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
 	if(!actor)
 		return false;
@@ -4264,124 +4300,445 @@ void DeathMatchServer::setCommandedTarget(EntityRef unit, const AttackOrder &ord
 	MpCommanded cmd;
 	cmd.target = order.m_target;
 	cmd.aim_zone = max(0, order.m_aim_zone);
-	m_commanded[unit] = cmd; // 0x53ef20: next think at once
+	m_commanded[unit] = cmd;
+	m_sentry[unit].next_think = 0.0; // 0x53ef20: next think at once
 }
 
-// fin28: SentryAI think 0x53df00 for a unit with a commanded target, the way the SP squad sentry
-// loop runs it: every 0.15 s (0.075 s once past the range / threshold gate), only when the unit
-// is idle; the target must be alive and seen (0x53f480 (1); mode Off: nothing else), the
-// active weapon ready (0x53fc80 / 0x53fed0); the attack check 0x6115f0 with the unit's CTB AP
-// decides (retailSentryShot, the commanded target counting as chance 100): walk up to a melee
-// target every 1 s, fire (vfunc 0x4a0, paid from the CTB AP) or only face the target.
-void DeathMatchServer::tickCommandedTargets() {
-	double now = m_world.currentTime();
-	for(auto it = m_commanded.begin(); it != m_commanded.end();) {
-		Actor *actor = m_world.refEntity<Actor>(it->first);
-		const ThinkingEntity *target = m_world.refEntity<ThinkingEntity>(it->second.target);
-		bool target_dead = !target || target->isDead() ||
-						   (target->typeId() == EntityId::actor &&
-							static_cast<const Actor *>(target)->isDying());
-		if(!actor || actor->isDead() || actor->isDying() || target_dead) {
-			it = m_commanded.erase(it);
-			continue;
-		}
-		MpCommanded &cmd = it->second;
-		++it;
-		if(m_turn_based || now < cmd.next_think)
-			continue;
-		cmd.next_think = now + retail_sentry_think_seconds;
-		if(actor->hasPendingOrders() ||
-		   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
-			continue;
-		if(!actor->canSee(cmd.target, false))
-			continue;
-		const ActorInventory &inv = actor->inventory();
-		{
-			int active = inv.activeHand();
-			const Item &held = inv.handItem(active);
-			bool held_weapon = !held.isDummy() && held.type() == ItemType::weapon;
-			bool ready = actor->retailSentryReady(*target, active);
-			bool other_ready =
-				!ready && active == 0 && held_weapon && actor->retailSentryReady(*target, 1);
-			auto swap = retailSentryHandSwap(ready, true, active, held_weapon, other_ready);
-			if(swap == RetailHandSwap::swap_back)
-				continue;
-			if(swap == RetailHandSwap::swap) {
-				actor->setOrder(POrder(EquipItemOrder::selectHand(1)), true);
-				continue;
-			}
-			if(!held.isDummy() && !held_weapon)
-				continue;
-		}
-		const Weapon w = inv.weapon();
-		auto ap_it = m_ctb_ap.find(actor->ref());
-		if(ap_it == m_ctb_ap.end())
-			ap_it = m_ctb_ap.emplace(actor->ref(), ctbMaxAP(*actor)).first;
-		if(w.needAmmo() && inv.ammo().count == 0) {
-			// 0x53fed0: flag 0x08 with compatible ammo orders the reload
-			for(int k = 0; k < inv.size(); k++)
-				if(w.canUseAmmo(inv[k].item)) {
-					float reload_ap = float(w.proto().ap_reload > 0 ? w.proto().ap_reload : 2);
-					if(ap_it->second >= reload_ap) {
-						ap_it->second -= reload_ap;
-						actor->setOrder(POrder(new EquipItemOrder(inv[k].item)), true);
-					}
-					break;
-				}
-			continue;
-		}
-		auto vmode = actor->validateAttackMode(none);
-		if(!vmode)
-			continue;
-		AttackMode mode = *vmode;
-		RetailAttackCheck check;
-		check.ap = ap_it->second;
-		int flags = actor->retailAttackFlags(mode, *target, -1, check);
-		FBox abox = actor->boundingBox(), tbox = target->boundingBox();
-		float gap = retailSurfaceDistanceTiles(
-			distance(abox.center(), tbox.center()),
-			retailBBoxRadiusTiles(abox.width(), abox.depth()) +
-				retailBBoxRadiusTiles(tbox.width(), tbox.depth()));
-		float range_tiles = w.range(mode) / world_units_per_retail_tile;
-		auto shot = retailSentryShot(flags, 100, retail_sentry_default_threshold, true, true,
-									 range_tiles, gap);
-		if(shot == RetailSentryShot::none)
-			continue;
-		cmd.next_think = now + retail_sentry_engaged_think_seconds;
-		if(shot == RetailSentryShot::pursue) {
-			if(now >= cmd.next_pursue) {
-				cmd.next_pursue = now + retail_sentry_pursue_seconds;
-				int3 dest;
-				if(m_world.findClosestPos(dest, (int3)actor->pos(), encloseIntegral(tbox),
-										  actor->ref())) {
-					auto *move = new MoveOrder(dest, actor->retailRunFlag());
-					move->m_sentry_walkup = true;
-					actor->setOrder(POrder(move), true);
-				}
-			}
-			continue;
-		}
-		if(shot == RetailSentryShot::face) {
-			if(length((tbox.center() - abox.center()).xz()) > 0.01f)
-				actor->faceAt(tbox.center());
-			continue;
-		}
-		if(!w.isDummy() && !actor->proto().canUseWeapon(w.classId(), actor->stance()))
-			continue;
-		// the aim location only when the weapon aims (Fast Shot, its mode's Can Call Shot)
-		const SoldierRPG *sheet = actor->combatSheet();
-		bool fast_shot = sheet && retailHasTrait(*sheet, "Fast Shot");
-		int zone = retailWeaponAimedShot(fast_shot, cmd.aim_zone != 0, w.proto().canCallShot(mode)) ?
-					   cmd.aim_zone :
-					   0;
-		float cost = float(w.proto().apCost(mode));
-		if(ap_it->second < cost)
-			continue;
-		ap_it->second -= cost;
-		auto *order = new AttackOrder(mode, cmd.target);
-		order->m_aim_zone = zone;
-		actor->setOrder(POrder(order), true);
+// --- mp29: the SentryAI, overwatch and the soldiers' own AP in multiplayer -------------------
+// Retail runs the same unit code in MP: Squad 0x4e0130 gives every unit of a human squad a
+// SentryAI (mode Off, 0x53de60), the HUD's sentry buttons / keys send commands 0x0e / 0x0f for
+// the selected units outside TB (0x49eb60; no MP test anywhere: the game bar 0x4803a0 shows them
+// whenever world+0x427 == 0 and the overwatch button instead in TB / ITB), the overwatch button /
+// key sends command 0x20 for the active unit on its turn (0x49ec70), and MP turn-based games
+// (game.turnBasedMulti) use the characters' real AP.
+
+float &DeathMatchServer::unitAPSlot(const Actor &actor) {
+	auto it = m_ctb_ap.find(actor.ref());
+	if(it == m_ctb_ap.end())
+		it = m_ctb_ap.emplace(actor.ref(), ctbMaxAP(actor)).first;
+	return it->second;
+}
+
+float DeathMatchServer::unitAP(EntityRef unit) const {
+	if(auto it = m_ctb_ap.find(unit); it != m_ctb_ap.end())
+		return it->second;
+	const Actor *actor = m_world.refEntity<Actor>(unit);
+	return actor ? ctbMaxAP(*actor) : 0.0f;
+}
+
+DeathMatch::SentryView DeathMatchServer::sentryView(EntityRef unit) const {
+	SentryView view;
+	if(auto it = m_sentry.find(unit); it != m_sentry.end()) {
+		view.mode = it->second.mode;
+		view.threshold = it->second.threshold;
+		view.alert = it->second.alert;
+		view.armed = it->second.armed;
 	}
+	if(const Actor *actor = m_world.refEntity<Actor>(unit)) {
+		view.ap = (int)std::floor(unitAP(unit) + 0.01f);
+		view.max_ap = (int)std::floor(ctbMaxAP(*actor) + 0.01f);
+	}
+	return view;
+}
+
+bool DeathMatchServer::unitOwnTurn(EntityRef unit) const {
+	if(!m_turn_based)
+		return true; // 0x570be0: always outside TB / ITB
+	PCIndex idx = findPC(unit);
+	if(idx.client_id < 0 || idx.client_id != m_active_turn_client)
+		return false;
+	auto it = m_sentry.find(unit);
+	return it == m_sentry.end() || (!it->second.turn_done && !it->second.armed);
+}
+
+string DeathMatchServer::setMpSentry(int client_id, EntityRef unit, int mode, int threshold) {
+	const Actor *actor = m_world.refEntity<Actor>(unit);
+	// 0x49eb60: the player's own living units (vfunc 0x480)
+	if(!actor || actor->isDead() || actor->isDying() || findPC(unit).client_id != client_id)
+		return "";
+	MpSentry &st = m_sentry[unit];
+	if(mode >= 0)
+		st.mode = clamp(mode, 0, 2); // brain 0x2c8 = 0x540b60
+	if(threshold >= 0)
+		st.threshold = clamp(threshold, 0, sentry_threshold_count - 1); // 0x2d0 = 0x540b70
+	if(st.mode == 0)
+		st.alert = false;
+	sendSentryState(client_id, false);
+	return "";
+}
+
+string DeathMatchServer::mpOverwatch(int client_id, EntityRef unit) {
+	Actor *actor = m_world.refEntity<Actor>(unit);
+	if(!actor || actor->isDead() || actor->isDying() || findPC(unit).client_id != client_id)
+		return "";
+	// 0x49ec70 sends the command only in TB / ITB for the active unit on its turn (vfunc 0x7fc)
+	if(!m_turn_based || !unitOwnTurn(unit))
+		return "";
+	MpSentry &st = m_sentry[unit];
+	// dispatcher 0x576819: AP / max AP (vfunc 0x5a4) below 1.0 -> log_overwatchRequiresAP;
+	// else log_overwatchEnabled, vfunc 0x808(1) (+0xfe8) and the unit's turn ends (0x5072c0)
+	if(!retailOverwatchArms(unitAP(unit), ctbMaxAP(*actor)))
+		return locale::get("log_overwatchRequiresAP", "Overwatch mode requires full action points.");
+	st.armed = true;
+	st.next_think = st.next_search = 0.0;
+	sendSentryState(client_id, false);
+	endUnitTurn(unit);
+	return locale::get("log_overwatchEnabled", "Overwatch mode enabled.");
+}
+
+void DeathMatchServer::endUnitTurn(EntityRef unit) {
+	if(!m_turn_based)
+		return;
+	m_sentry[unit].turn_done = true;
+	PCIndex idx = findPC(unit);
+	if(idx.client_id < 0 || idx.client_id != m_active_turn_client)
+		return;
+	// 0x5072c0: the next side's turn starts when no unit of this one has its turn left (FreeFT
+	// MP turn-based games are squad turns: a player's squad is one side)
+	if(auto cit = m_clients.find(idx.client_id); cit != m_clients.end())
+		for(const auto &pc : cit->second.pcs) {
+			const Actor *a = m_world.refEntity<Actor>(pc.entityRef());
+			if(a && !a->isDead() && !a->isDying() && unitOwnTurn(pc.entityRef()))
+				return;
+		}
+	advanceTurn();
+}
+
+void DeathMatchServer::onUnitHit(EntityRef victim, EntityRef source) {
+	Actor *actor = m_world.refEntity<Actor>(victim);
+	const Actor *src = m_world.refEntity<Actor>(source);
+	// 0x54c5b3 -> vfunc 0x2e4 for a hostile (0x5e6a90) source
+	if(!actor || !src || findPC(victim).client_id < 0 || !mpEnemies(m_world, *actor, *src))
+		return;
+	// 0x53ef80 starts with 0x2c4: the current and commanded targets are dropped, the next think
+	// is due now
+	clearCommandedTarget(victim);
+	MpSentry &st = m_sentry[victim];
+	st.next_think = 0.0;
+	// dead entries and those beyond min(weapon range, 40) are dropped, then the source added
+	Weapon w = actor->inventory().weapon();
+	float keep = 0.0f;
+	for(auto amode : all<AttackMode>)
+		if(w.attackModes() & amode)
+			keep = max(keep, w.range(amode));
+	keep = retailSentryAttackerKeepRange(keep / world_units_per_retail_tile);
+	FBox box = actor->boundingBox();
+	float radius = retailBBoxRadiusTiles(box.width(), box.depth());
+	bool listed = false;
+	for(int n = 0; n < (int)st.attackers.size();) {
+		const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(st.attackers[n]);
+		bool drop = !u || u->isDead() || u->isDying();
+		if(!drop) {
+			FBox ubox = u->boundingBox();
+			drop = retailSurfaceDistanceTiles(distance(box.center(), ubox.center()),
+											  radius + retailBBoxRadiusTiles(ubox.width(),
+																			 ubox.depth())) > keep;
+		}
+		if(drop) {
+			st.attackers.erase(st.attackers.begin() + n);
+			continue;
+		}
+		listed |= st.attackers[n] == source;
+		n++;
+	}
+	if(!listed)
+		st.attackers.push_back(source);
+}
+
+void DeathMatchServer::onUnitAttackFired(EntityRef unit) {
+	// 0x54dc40: the attack disarms overwatch (0x808(0)); the Twitch Gamer roll that can keep it
+	// armed is skipped in MP (world+0x7c9)
+	auto it = m_sentry.find(unit);
+	if(it == m_sentry.end() || !it->second.armed)
+		return;
+	it->second.armed = false;
+	if(PCIndex idx = findPC(unit); idx.client_id >= 0)
+		sendSentryState(idx.client_id, false);
+}
+
+bool DeathMatchServer::payUnitMoveStep(EntityRef unit, float step_dist, float reserve, bool climb) {
+	if(!m_turn_based || step_dist <= 0.0f || findPC(unit).client_id < 0)
+		return true;
+	const Actor *actor = m_world.refEntity<Actor>(unit);
+	if(!actor)
+		return true;
+	// 0x55ba20 (as SinglePlayerMode::movementAPCost): AP per tile by stance (climbing on a
+	// ladder), Tunnel Rat walks prone at the standing rate, Bonus Move +20 % per rank
+	int stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
+	const SoldierRPG *sheet = actor->combatSheet();
+	float cost = retailMoveStepCost(step_dist / world_units_per_retail_tile, stance, climb,
+									sheet && retailPerkRank(*sheet, "Tunnel Rat") > 0,
+									sheet ? retailPerkRank(*sheet, "Bonus Move") : 0);
+	float &ap = unitAPSlot(*actor);
+	auto step = retailMoveStep(ap, ctbMaxAP(*actor), cost, reserve);
+	ap = step.ap;
+	return step.walk;
+}
+
+void DeathMatchServer::sendSentryState(int client_id, bool force) {
+	auto cit = m_clients.find(client_id);
+	if(cit == m_clients.end())
+		return;
+	vector<pair<EntityRef, SentryView>> views;
+	for(const auto &pc : cit->second.pcs)
+		if(pc.entityRef())
+			views.emplace_back(pc.entityRef(), sentryView(pc.entityRef()));
+	auto &sent = m_sentry_sent[client_id];
+	if(!force && sent == views)
+		return;
+	sent = views;
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	encodeInt(temp, kServerMsgSentry);
+	encodeInt(temp, (int)views.size());
+	for(const auto &[ref, view] : views) {
+		ref.save(temp);
+		encodeInt(temp, view.mode);
+		encodeInt(temp, view.threshold);
+		encodeInt(temp, (view.alert ? 1 : 0) | (view.armed ? 2 : 0));
+		encodeInt(temp, view.ap);
+		encodeInt(temp, view.max_ap);
+	}
+	m_world.sendMessage(temp.data(), client_id);
+}
+
+// SentryAI think 0x53df00 of every unit of every squad, the way the SP squad sentry loop runs it:
+// every 0.15 s (0.075 s once past the range / threshold gate), only when the unit is idle (or in
+// its own walk-up). CTB: in every mode with the commanded target first (0x53f480 (1), before the
+// Off test). TB: the think returns at once on the unit's own turn (vfunc 0x7fc = 0x570be0) and
+// unless overwatch is armed (vfunc 0x80c), so only an armed unit off its turn thinks; armed, the
+// Off / Defensive tests 0x53edd0 / 0x53ee40 fail (Aggressive search after the commanded target),
+// the shot is free (0x54dc40) and disarms (onUnitAttackFired); there is no facing and no hand
+// swap off the unit's turn. The search: the commanded target (alive, seen); Off: nothing;
+// Defensive: the nearest seen attacker (0x53ef80 list), else only the alert; the nearest seen
+// enemy (mpEnemies: other players' units, other teams in team games) within 100 retail units.
+// The attack check 0x6115f0 with the unit's AP (flag 0x80 in every mode) and the hit chance
+// against the accuracy threshold decide (retailSentryShot): walk up to a melee commanded target
+// every 1 s, fire (vfunc 0x4a0; CTB pays it from the unit's AP) or only face the target.
+void DeathMatchServer::tickMpSentries() {
+	double now = m_world.currentTime();
+	auto alive = [&](EntityRef ref) -> ThinkingEntity * {
+		ThinkingEntity *u = ref ? m_world.refEntity<ThinkingEntity>(ref) : nullptr;
+		bool dying = u && u->typeId() == EntityId::actor && static_cast<Actor *>(u)->isDying();
+		return u && !u->isDead() && !dying ? u : nullptr;
+	};
+	for(auto it = m_commanded.begin(); it != m_commanded.end();) {
+		if(!alive(it->first) || !alive(it->second.target))
+			it = m_commanded.erase(it);
+		else
+			++it;
+	}
+	for(auto it = m_sentry.begin(); it != m_sentry.end();) {
+		if(!m_world.refEntity<Actor>(it->first) || findPC(it->first).client_id < 0)
+			it = m_sentry.erase(it);
+		else
+			++it;
+	}
+
+	for(auto &cit : m_clients) {
+		for(const auto &pc : cit.second.pcs) {
+			Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+			if(!actor || actor->isDead() || actor->isDying())
+				continue;
+			MpSentry &st = m_sentry[actor->ref()];
+			if(m_turn_based && (!st.armed || unitOwnTurn(actor->ref())))
+				continue;
+			const bool overwatch_think = m_turn_based;
+			EntityRef commanded = commandedTarget(actor->ref());
+			if(st.mode == 0)
+				st.alert = false;
+			if(st.mode == 0 && !commanded && !st.armed)
+				continue;
+			if(actor->hasPendingOrders() ||
+			   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
+				continue;
+			if(now < st.next_think)
+				continue;
+			st.next_think = now + retail_sentry_think_seconds;
+
+			FBox abox = actor->boundingBox();
+			float a_radius = retailBBoxRadiusTiles(abox.width(), abox.depth());
+			auto gapTo = [&](const Entity *u) {
+				FBox ubox = u->boundingBox();
+				return retailSurfaceDistanceTiles(
+					distance(abox.center(), ubox.center()),
+					a_radius + retailBBoxRadiusTiles(ubox.width(), ubox.depth()));
+			};
+			bool cmd_alive = alive(commanded) != nullptr;
+			// 0x53f480 every 0.5 s (+0x1a9); in between the last target is kept
+			if(now >= st.next_search) {
+				st.next_search = now + retail_sentry_search_seconds;
+				bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
+				std::vector<RetailSentryUnit> attackers, enemies;
+				for(auto aref : st.attackers)
+					if(const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(aref)) {
+						RetailSentryUnit unit;
+						unit.id = aref.index();
+						unit.alive = alive(aref) != nullptr;
+						unit.visible = unit.alive && actor->canSee(aref, false);
+						unit.gap = gapTo(u);
+						attackers.push_back(unit);
+					}
+				float search_radius = retail_sentry_search_radius * world_units_per_retail_tile;
+				for(int n = 0; n < m_world.entityCount(); n++) {
+					const Actor *other = m_world.refEntity<Actor>(n);
+					if(!other || other == actor || other->isDead() || other->isDying() ||
+					   !mpEnemies(m_world, *actor, *other))
+						continue;
+					float d = distance(abox.center(), other->boundingBox().center());
+					if(d > search_radius)
+						continue;
+					RetailSentryUnit unit;
+					unit.id = n;
+					unit.visible = actor->canSee(other->ref(), false);
+					float dt = d / world_units_per_retail_tile;
+					unit.dist_sq = dt * dt;
+					enemies.push_back(unit);
+				}
+				auto search = retailSentrySearch(st.mode, st.armed, commanded.index(), cmd_ok,
+												 attackers, enemies);
+				st.alert = search.alert;
+				const Entity *found =
+					search.target >= 0 ? m_world.refEntity<Entity>(search.target) : nullptr;
+				st.target = found ? found->ref() : EntityRef();
+				if(!search.found)
+					continue;
+			}
+			ThinkingEntity *target = alive(st.target);
+			if(!target)
+				continue;
+			const ActorInventory &inv = actor->inventory();
+			{
+				// 0x53fc80: Hand1's weapon not ready (0x53fed0) -> Hand2; neither -> swap back
+				int active = inv.activeHand();
+				const Item &held = inv.handItem(active);
+				bool held_weapon = !held.isDummy() && held.type() == ItemType::weapon;
+				bool ready = actor->retailSentryReady(*target, active);
+				bool other_ready =
+					!ready && active == 0 && held_weapon && actor->retailSentryReady(*target, 1);
+				auto swap =
+					retailSentryHandSwap(ready, !overwatch_think, active, held_weapon, other_ready);
+				if(swap == RetailHandSwap::swap_back)
+					continue;
+				if(swap == RetailHandSwap::swap) {
+					actor->setOrder(POrder(EquipItemOrder::selectHand(1)), true);
+					continue;
+				}
+				// 0x53e2c7: the active item must be a weapon (the natural punch / kick included)
+				if(!held.isDummy() && !held_weapon)
+					continue;
+			}
+			const Weapon w = inv.weapon();
+			float &ap = unitAPSlot(*actor);
+			if(w.needAmmo() && inv.ammo().count == 0) {
+				// 0x53fed0: flag 0x08 with compatible ammo orders the reload
+				for(int k = 0; k < inv.size(); k++)
+					if(w.canUseAmmo(inv[k].item)) {
+						float reload_ap = float(w.proto().ap_reload > 0 ? w.proto().ap_reload : 2);
+						if(m_turn_based || ap >= reload_ap) {
+							if(!m_turn_based)
+								ap -= reload_ap;
+							actor->setOrder(POrder(new EquipItemOrder(inv[k].item)), true);
+						}
+						break;
+					}
+				continue;
+			}
+			auto vmode = actor->validateAttackMode(none);
+			if(!vmode)
+				continue;
+			AttackMode mode = *vmode;
+			RetailAttackCheck check;
+			check.ap = ap; // 0x61125b: the AP flag in every mode
+			int flags = actor->retailAttackFlags(mode, *target, -1, check);
+			int chance = int(actor->estimateHitChance(w, target) * 100.0f);
+			float range_tiles = w.range(mode) / world_units_per_retail_tile;
+			auto shot = retailSentryShot(flags, chance, sentryThresholdPercent(st.threshold),
+										 target->ref() == commanded, cmd_alive, range_tiles,
+										 gapTo(target));
+			if(shot == RetailSentryShot::none)
+				continue;
+			st.next_think = now + retail_sentry_engaged_think_seconds;
+			if(shot == RetailSentryShot::pursue) {
+				if(now >= st.next_pursue) {
+					st.next_pursue = now + retail_sentry_pursue_seconds;
+					int3 dest;
+					if(m_world.findClosestPos(dest, (int3)actor->pos(),
+											  encloseIntegral(target->boundingBox()), actor->ref())) {
+						auto *move = new MoveOrder(dest, actor->retailRunFlag());
+						move->m_sentry_walkup = true;
+						actor->setOrder(POrder(move), true);
+					}
+				}
+				continue;
+			}
+			if(shot == RetailSentryShot::face) {
+				// 0x53eaf6..0x53ed83: only on the unit's turn (always in CTB, never off-turn)
+				if(overwatch_think)
+					continue;
+				FBox tbox = target->boundingBox();
+				if(length((tbox.center() - abox.center()).xz()) > 0.01f)
+					actor->faceAt(tbox.center());
+				continue;
+			}
+			if(!w.isDummy() && !actor->proto().canUseWeapon(w.classId(), actor->stance()))
+				continue;
+			// the aim location only when the weapon aims (Fast Shot, its mode's Can Call Shot):
+			// the commanded attack's (0x2e0 -> +0x1b5); FreeFT MP has no other aimed toggle
+			int aim_zone = 0;
+			if(auto cit2 = m_commanded.find(actor->ref()); cit2 != m_commanded.end())
+				aim_zone = cit2->second.aim_zone;
+			const SoldierRPG *sheet = actor->combatSheet();
+			bool fast_shot = sheet && retailHasTrait(*sheet, "Fast Shot");
+			int zone = retailWeaponAimedShot(fast_shot, aim_zone != 0, w.proto().canCallShot(mode)) ?
+						   aim_zone :
+						   0;
+			// an overwatch shot is free (0x54dc40: off the unit's turn with +0xfe8 armed)
+			float cost = overwatch_think ? 0.0f : float(w.proto().apCost(mode));
+			if(ap < cost)
+				continue;
+			ap -= cost;
+			auto *order = new AttackOrder(mode, target->ref());
+			order->m_aim_zone = zone;
+			actor->setOrder(POrder(order), true);
+		}
+	}
+	for(auto &cit : m_clients)
+		sendSentryState(cit.first, false);
+}
+
+void DeathMatchClient::sendSentry(EntityRef unit, int mode, int threshold_level) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgSentry);
+	unit.save(temp);
+	temp.pack(mode, threshold_level);
+	m_world.sendMessage(temp.data());
+	// shown at once; the server's state follows
+	auto &view = m_sentry_views[unit];
+	if(mode >= 0)
+		view.mode = clamp(mode, 0, 2);
+	if(threshold_level >= 0)
+		view.threshold = clamp(threshold_level, 0, sentry_threshold_count - 1);
+}
+
+void DeathMatchClient::sendOverwatch(EntityRef unit) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgOverwatch);
+	unit.save(temp);
+	m_world.sendMessage(temp.data());
+}
+
+DeathMatch::SentryView DeathMatchClient::sentryView(EntityRef unit) const {
+	auto it = m_sentry_views.find(unit);
+	return it == m_sentry_views.end() ? SentryView() : it->second;
+}
+
+bool DeathMatchClient::unitOwnTurn(EntityRef unit) const {
+	if(!m_turn_based)
+		return true;
+	return m_active_turn_client == m_current_id && !sentryView(unit).armed;
 }
 
 }

@@ -6001,11 +6001,14 @@ void Controller::update(double time_diff) {
 	}
 	int req_ai_stance = -1;
 	if(m_hud->consumeAiStanceRequest(req_ai_stance)) {
-		// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order)
-		if(singlePlayerMode())
+		// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order); 3 = the
+		// overwatch button that replaces them in TB / ITB (mp29: SP and MP)
+		if(req_ai_stance == 3)
+			retailOverwatch();
+		else
 			retailSetSentry(clamp(req_ai_stance, 0, 2));
 	}
-	if(m_hud->consumeSentryThresholdRequest() && singlePlayerMode())
+	if(m_hud->consumeSentryThresholdRequest())
 		retailCycleSentryThreshold();
 	m_target_info->update(time_diff);
 
