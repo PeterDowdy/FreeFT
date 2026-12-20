@@ -2554,8 +2554,10 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		// The action calls the entity's script-state setter (vfunc 0x7d4, 0x6830d6). A plain
 		// Switch (vtable 0x81ac64) inherits the empty base setter (0x50fd90), so its on flag
 		// (+0x1a6, read by Object Script State through 0x5bb620) only changes when a unit uses
-		// it. Retail quirk kept: mission25 "PRESERVE - Reset Terminals" (repeatable, Always)
-		// never resets terminal_elevator / head_terminal.
+		// it. Retail bug M3, not fixed: mission25 "PRESERVE - Reset Terminals" (repeatable,
+		// Always) never resets terminal_elevator / head_terminal. A working reset runs before
+		// "VICTORY CONDITIONS" and "Head Terminal - Has Head" in the list order on the same
+		// 1 s tick, clears the use before they see it and makes mission25 unwinnable.
 		bool plain_switch = false;
 		for(int n = 0; n < world.entityCount() && !op.p1.empty(); n++)
 			if(const Trigger *tr = world.refEntity<Trigger>(n);
@@ -3157,9 +3159,12 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set death text") {
-		// 0x680870: replaces the text the leader-death failure shows (global 0x8bdc58)
+		// 0x680870: replaces the text the leader-death failure shows (global 0x8bdc58).
+		// Retail bug M2: mission01 sets M01_FAILUREA1, which is not in the locale, so the
+		// Failure window was empty; fixed: it uses M01_FAILUREA, mission01's only leader-death
+		// line (MIS_01_Speech.txt "FAILURE NOTICES")
 		if(!op.p1.empty())
-			m_failure_key = op.p1;
+			m_failure_key = op.p1 == "M01_FAILUREA1" ? string("M01_FAILUREA") : op.p1;
 		return;
 	}
 

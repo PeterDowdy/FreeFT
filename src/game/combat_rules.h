@@ -137,8 +137,9 @@ struct HitChanceParams {
 
 // Additive geometry terms of the retail hit function 0x615e80, in points:
 // - cover (0x616dfe..0x6176d3): -trunc(30 * N / 4) for N of 4 blocked rays; only against a
-//   living unit and when |attacker x - target x| >= 3 tiles (retail reads the other two
-//   components as int bit patterns, so only x counts: quirk kept; the caller checks it);
+//   living unit and when the attacker -> target distance is >= 3 tiles (the caller checks it;
+//   retail bug C10: retail read the y / z deltas as int bit patterns, so only |dx| counted;
+//   fixed);
 // - objects on the line of fire (0x616b9a..0x616bde): -min(20, 5 * objects);
 // - melee defence (0x617730..0x617877): a ranged attack with d < 3 loses
 //   trunc((1 - d / 3) * skill * 0.33), skill = the target's Unarmed (unarmed weapon) or Melee
@@ -147,6 +148,14 @@ struct HitChanceParams {
 // - large target (0x6178c2): +15 when the bbox volume is > 81;
 // - height (0x616d9b): +clamp(trunc((attacker y - aim y) * 4), 0, 30), retail y in tiles.
 int retailHitGeometryModifier(const HitChanceParams &params);
+// Cover gate of 0x616dfe (retail bug C10 fixed): the cover rays count when the attacker ->
+// target vector (FreeFT units) is at least 3 tiles long.
+bool retailCoverGate(float dx, float dy, float dz);
+// Attacker status terms of 0x615e80 (0x61798c..0x6179e2), in points to subtract: 20 for a
+// crippled arm, + 50 blind, + 30 winded or concussed. Retail bug C2: retail tested the left arm
+// (vfunc 0x438) twice, so only a crippled left arm counted; fixed: either arm.
+int retailAttackerStatusHitPenalty(bool right_arm_crippled, bool left_arm_crippled, bool blind,
+								   bool winded_or_concussed);
 // Range end (0x617ac2..0x617b23): with a weapon range R > 15 tiles and r = tiles / R in
 // (0.8, 1.001), the clamped chance becomes trunc((1 - r) * chance * 5).
 int retailRangeEndScaling(int chance, float distance /*FreeFT units*/, float max_range_tiles,
@@ -278,8 +287,9 @@ int retailCriticalFailureChance(int luck, bool jinxed, bool fear_the_reaper, boo
 // one round by the driver, always critical with KnockOver (crit bit 4), Full Metal Jacket ammo
 // (x1.0 damage, x0.85 armour). Damage range from the vehicle (vfunc 0x664 0x589460 / 0x668
 // 0x589510): p = 0.5 + 0.005 * driver Pilot (1.0 without a driver), k = 2 when running
-// (Vehicle +0x571): draw(trunc(5 * k * p), trunc(p) * 10 * k). Below Pilot 100 the second
-// bound is 0, so the roll runs from the first bound down to 0. Rams happen when the speed is at
+// (Vehicle +0x571): draw(trunc(5 * k * p), trunc(10 * k * p)). Retail bug C14: retail's second
+// bound was trunc(p) * 10 * k, 0 below Pilot 100 (the roll ran from the first bound down to 0);
+// fixed: p scales both bounds. Rams happen when the speed is at
 // least half the vehicle's Max Speed; the final damage is x damageMulti (1.0 on every retail .ent).
 void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_from, int &out_to);
 
@@ -290,14 +300,13 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 // - 0x613bb0: one round, flags |= KnockOver (4), damage multiplier 1.0 (clamped 0.2..2.5).
 //   The critical multiplier 0x61d2a0 is 1, x2 only with flag bit 1, which a ram never sets.
 // - ammo Full Metal Jacket (vehicle vfunc 0x6c4): damage x1.0.
-// - **No armour at all** (sp16 re-decode): 0x612170 builds the target's DT / DR keys as the
+// - Armour, retail bug C13 (sp16 re-decode): 0x612170 builds the target's DT / DR keys as the
 //   attack's damage-type name (vfunc 0x6bc) + "Thresh" / "Resist" and reads them with 0x60dd70.
 //   A vehicle's 0x6bc is the Entity default 0x50f860, which returns the empty string, so the
-//   keys are "Thresh" / "Resist". 0x60dd70 only knows the 26 names of table 0x8a41a0
-//   (normalThresh ... levelsPerPerk) and returns 0 for anything else: Threshold 0, Resist 0
-//   for every target, armour and Toughness included. (0x612cd4's crouch / prone < 2 bypass
-//   therefore changes nothing for a ram.) Retail quirk, measured: FINDINGS R6.5 (n 95,
-//   bosLeather): Pilot 0 0/1, Pilot 30 0-2, Pilot 90 0-3, Pilot 150 6-9 = the raw roll.
+//   keys were "Thresh" / "Resist", which 0x60dd70 does not know: DT 0 / DR 0 for every target,
+//   armour and Toughness included (FINDINGS R6.5, n 95, bosLeather: Pilot 150 did 6-9 = the
+//   raw roll). Fixed: a ram is Normal damage (the FMJ ammo) and goes through the target's
+//   armour like any other hit (Actor::onRetailRam).
 // - final damage x the vehicle's damageMulti (+0x5a9, 1.0 on every retail .ent).
 // Returns the per-round damage before difficulty: the raw roll of retailVehicleRamRange.
 int retailRamDamage(int pilot, bool running, float u);
@@ -346,7 +355,8 @@ int retailStimpakHeal(float roll);
 // Healing value of a consumable for the AI's choice (0x56e0e0 keeps the item with the highest
 // Consumable vfunc 0x32c = 0x5c5210): 0 unless the instant attribute is hitPoints; mean =
 // (min + max) / 2; mean <= missing HP: the HP fraction after use; else 1 - min(overflow / max HP,
-// 0.1)
+// 0.1). Retail bug I3: Actor::useStimpakOn passes a timed-stage heal (super stimpak) as
+// the roll; retail scored those items 0
 float aiHealItemValue(bool instant_hit_points, int instant_min, int instant_max, int hp, int max_hp);
 
 }
@@ -481,7 +491,8 @@ enum class AIAttackMove { fire, approach, retreat, flank, back_off, advance_cove
 // cleared by moves); roll in [0, 1).
 //   back-off = reposition && range > 5 && (Hold: dist < 5, Retreat: dist < 10)
 //   mode = fire if in range, chance > 29, line of fire and no back-off; else
-//          range >= 5 ? (back-off ? back_off : Retreat without line ? retreat : fire) : approach
+//          range >= 5 ? (back-off ? back_off : Retreat without line ? retreat : a flag other
+//          than AP set ? approach : fire) : approach (retail bug A13 fixed, aiAttackMoveFlags)
 //   out of range and no line: advance_cover. Then by Tactic:
 //   Advance: out of range or (reposition and roll < 0.8): advance_cover; Advance / Hold: no line
 //   -> approach, else mode; Flank: no line -> approach, reposition and roll < 0.8 -> flank_cover,
@@ -603,6 +614,11 @@ int aiNextWaypoint(const int *next_list, int count, float roll);
 constexpr float ai_formation_back_tiles = 1.5f;
 // Waypoint Open / Close Door: 0x5251c0 queries a sphere of 3 tiles around the unit (0x80a6ec)
 constexpr float ai_waypoint_door_radius_tiles = 3.0f;
+// Retail bug A22 fix: a door the waypoint Action can use: Open Door a closed, unlocked one,
+// Close Door an open one (retail took the first door found, whatever its state)
+inline bool aiWaypointDoorUsable(bool close_action, bool opened, bool locked) {
+	return close_action ? opened : !opened && !locked;
+}
 inline float aiFormationSide(int slot) {
 	if(slot <= 0)
 		return 0.0f;
@@ -628,8 +644,13 @@ constexpr double ai_weapon_eval_seconds = 2.0;
 // 0x5581a0): an empty Hand1 is the natural punch (+0xf9e), an empty Hand2 the natural kick
 // (+0xfa6, e.g. the deathclaw gore); the step is skipped only when that handle is empty (no
 // natural weapon: FreeFT's units without a kick proto).
-inline bool aiOtherHandHasAttackItem(bool other_holds_item, int other_hand, bool has_kick) {
-	return other_holds_item || other_hand == 0 || has_kick;
+// Retail bug A17: so a unit holding a melee weapon swapped to the empty other hand's kick with
+// 30 % per evaluation, and back; fixed: an empty other hand's natural attack is a candidate
+// only when the active hand holds no weapon (natural against natural, e.g. the deathclaw's
+// claw and gore); a unit holding a weapon keeps it.
+inline bool aiOtherHandHasAttackItem(bool other_holds_item, int other_hand, bool has_kick,
+									 bool active_holds_weapon = false) {
+	return other_holds_item || (!active_holds_weapon && (other_hand == 0 || has_kick));
 }
 bool aiSwapsHands(bool active_usable, bool other_usable, float active_range_tiles,
 				  float other_range_tiles, float rand01);
@@ -798,6 +819,8 @@ struct RetailSentryUnit {
 	bool alive = true;		   // vfunc 0x480
 	bool visible = true;	   // 0x5e31e0: the unit sees it (0x553790)
 	bool hidden_turret = false; // PopupTurret (vfunc 0x140) not popped up (0x7d8 = +0x1e1 clear)
+	// retail bug A15 fix: the think's range / threshold gate (retailSentryShot) would pass it
+	bool ready = true;
 	float dist_sq = 0.0f, gap = 0.0f;
 };
 struct RetailSentrySearch {
@@ -811,6 +834,10 @@ struct RetailSentrySearch {
 // the attackers list (+0x1c5); (4) the nearest (centre) seen, not hidden enemy of the general
 // search (0x4e3fd0: living units of teams hostile to the unit's, alignment < 0, within 100
 // retail units); Defensive then only raises the alert and keeps no target.
+// Retail bug A15: retail took the nearest unit even when it was out of range or under the
+// accuracy threshold, so the think shot nothing while another enemy was in reach; fixed: (3)
+// and (4) take the nearest unit that passes the think's gate (`ready`), the nearest one only
+// when none does.
 RetailSentrySearch retailSentrySearch(int mode, bool armed, int commanded, bool commanded_ok,
 									  const std::vector<RetailSentryUnit> &attackers,
 									  const std::vector<RetailSentryUnit> &enemies);
@@ -829,9 +856,14 @@ float retailSentryAttackerKeepRange(float weapon_range);
 // range. Then: no flag at all and chance >= threshold -> fire (vfunc 0x4a0), else the unit
 // only turns to face the target (its turn: always in real time). `range` / `gap` in retail
 // units.
+// Retail bug A19: 0x53f480 kept the commanded target only while the unit saw it, so a commanded
+// target out of sight was never walked up to (an Off sentry then did nothing); fixed: the search
+// keeps a living commanded target seen or not, and the think walks up to it (pursue) while the
+// unit does not see it (`commanded_seen`).
 enum class RetailSentryShot { none, pursue, fire, face };
 RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_commanded,
-								  bool commanded_alive, float range, float gap);
+								  bool commanded_alive, float range, float gap,
+								  bool commanded_seen = true);
 constexpr int retail_sentry_default_threshold = 33;
 // ai17: SentryAI timers (seconds of game time). The think 0x53df00 runs when +0x171 is due:
 // it sets the next one 0.15 s ahead (0x8031c8), and 0.075 s (0x80c0a8) once a target passed
@@ -885,9 +917,10 @@ inline bool aiReactionFireArms(bool attack_ready, float ap) { return attack_read
 // report no flag at all; then 0x522b30 picks the mode and the unit attacks (vfunc 0x4a0 =
 // 0x54a980).
 // Attack execute 0x519d50 with the flags of its attack check (0x6115f0): fire needs no flag
-// (or the AP flag 0x80, which hides the others: quirk); too close (0x400) backs off like the
-// reposition back-off; the Tactic part reads flag 0x10. aiAttackMove(in_range) is this with
-// only flag 0x10.
+// but the AP one (retail bug A13: retail's AP flag 0x80 hid the others, and a weapon reaching
+// 5+ tiles kept "fire" with a flag set; fixed: any other flag moves the unit up instead); too
+// close (0x400) backs off like the reposition back-off; the Tactic part reads flag 0x10.
+// aiAttackMove(in_range) is this with only flag 0x10.
 AIAttackMove aiAttackMoveFlags(AITactic tactic, float weapon_range, float dist, int flags,
 							   bool can_hit, int chance, bool reposition, float roll);
 // fin28: 0x54dc40, Twitch Gamer (perk 98, +0xf22): the world-RNG draw (rand15) * 3.0518e-5

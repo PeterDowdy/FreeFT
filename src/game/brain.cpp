@@ -17,6 +17,7 @@
 #include "game/door.h"
 #include "navi_map.h"
 #include <fwk/math/rotation.h>
+#include <set>
 #ifdef _WIN32
 #include <string.h>
 #define strcasecmp _stricmp
@@ -408,6 +409,35 @@ void ActorBrain::resetWander(const Actor &actor) {
 	m_wp_index = -1;
 }
 
+// Retail bug A21: the ESH writer leaves out a field at its default, so a WayPoint whose Waypoint
+// Index was never set is index 0 like the route's real first record (Z02 "WP Morte": two
+// index-0 records, while record 4's Next Waypoint List names a missing 5); retail dropped the
+// missing index and the extra record was never walked to. Fixed: the index-0 records after the
+// first (in map order) take the indices that Next Waypoint Lists name but no record has, in
+// ascending order. Returns the index of each record.
+vector<int> routeIndices(const vector<const MapWaypoint *> &wps) {
+	vector<int> indices;
+	std::set<int> present, missing;
+	for(auto *wp : wps) {
+		indices.push_back(wp->index);
+		present.insert(wp->index);
+	}
+	for(auto *wp : wps)
+		for(int idx : wp->next)
+			if(idx >= 0 && !present.count(idx))
+				missing.insert(idx);
+	bool first_zero = true;
+	for(int n = 0; n < (int)indices.size() && !missing.empty(); n++)
+		if(indices[n] == 0) {
+			if(!first_zero) {
+				indices[n] = *missing.begin();
+				missing.erase(missing.begin());
+			}
+			first_zero = false;
+		}
+	return indices;
+}
+
 // Waypoints setup (0x52ebf0): the WayPoints tagged with Move Target Tag, sorted by Waypoint
 // Index; "Next Waypoint List" entries name Waypoint Indices
 void ActorBrain::buildRoute() {
@@ -444,14 +474,19 @@ void ActorBrain::buildRoute() {
 	for(auto &wp : sp->triggerVM().waypoints())
 		if(sameTag(wp.tag, m_move_tag))
 			wps.push_back(&wp);
-	std::stable_sort(wps.begin(), wps.end(),
-					 [](auto *a, auto *b) { return a->index < b->index; });
-	for(auto *wp : wps) {
+	vector<int> indices = routeIndices(wps);
+	vector<int> order(wps.size());
+	for(int n = 0; n < (int)order.size(); n++)
+		order[n] = n;
+	std::stable_sort(order.begin(), order.end(),
+					 [&](int a, int b) { return indices[a] < indices[b]; });
+	for(int o : order) {
+		const MapWaypoint *wp = wps[o];
 		RouteNode node;
 		node.pos = wp->pos;
 		for(int idx : wp->next)
-			for(int r = 0; r < (int)wps.size(); r++)
-				if(wps[r]->index == idx) {
+			for(int r = 0; r < (int)order.size(); r++)
+				if(indices[order[r]] == idx) {
 					node.next.push_back(r);
 					break;
 				}
@@ -543,15 +578,7 @@ float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 			return 0.0f;
 		}
 		dest = m_home_pos;
-		int n = (int)m_route.size();
-		if(n >= 2 && m_wp_index >= 0 && m_wp_index < n) {
-			// 0x5322d0 / 0x533020: leg from the previous record
-			const RouteNode &prev = m_route[(m_wp_index - 1 + n) % n];
-			float leg = prev.next.empty() ?
-							5.0f :
-							distance(prev.pos, m_route[m_wp_index].pos) / world_units_per_retail_tile;
-			radius = aiWaypointArrivalRadius(leg);
-		}
+		radius = routeArrivalRadius();
 	} else {
 		// Flee / Deactivate: their setups build no records (Flee raises overrideFlee and its
 		// units flee in MoveFlee; Deactivate switches them off), so they stay.
@@ -604,6 +631,19 @@ float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 	return step.weight;
 }
 
+float ActorBrain::routeArrivalRadius() const {
+	int n = (int)m_route.size();
+	if(n >= 2 && m_wp_index >= 0 && m_wp_index < n) {
+		// 0x5322d0 / 0x533020: leg from the previous record
+		const RouteNode &prev = m_route[(m_wp_index - 1 + n) % n];
+		float leg = prev.next.empty() ?
+						5.0f :
+						distance(prev.pos, m_route[m_wp_index].pos) / world_units_per_retail_tile;
+		return aiWaypointArrivalRadius(leg);
+	}
+	return 2.0f;
+}
+
 bool ActorBrain::workingZoneBox(FBox &box) const {
 	if(m_working_zone.empty() || m_working_zone == "Anywhere")
 		return false;
@@ -652,6 +692,10 @@ void ActorBrain::waypointAction(Actor &actor, bool first) {
 	if(m_move_type == "Waypoints" || m_move_type == "RandomWaypoints")
 		if(m_wp_index >= 0 && m_wp_index < (int)m_route.size())
 			wp = &m_route[m_wp_index];
+	// Retail bug A22: the facing and Action ran whenever the unit stopped, also after a partial
+	// Mobility step on the way; fixed: only at the record (within its arrival radius)
+	if(wp && !(length(wanderVector(actor, wp->pos)) < routeArrivalRadius()))
+		wp = nullptr;
 	float3 center = actor.boundingBox().center();
 	auto facing = [&](float angle) {
 		float2 d = angleToVector(angle);
@@ -673,23 +717,24 @@ void ActorBrain::waypointAction(Actor &actor, bool first) {
 						   m_entity_ref);
 		return;
 	} else if(action == "open door" || action == "close door") {
-		// 0x5251c0: the first door of a 3-tile sphere query around the unit's position (here
-		// the nearest one), whatever its state. Open Door uses it if it is closed and not locked
-		// (door +0x1a6 / +0x1a8), Close Door if it is open (locked or not)
+		// 0x5251c0: a door of a 3-tile sphere query around the unit's position. Open Door uses
+		// one that is closed and not locked (door +0x1a6 / +0x1a8), Close Door one that is open
+		// (locked or not). Retail bug A22: the first door found decided, whatever its state, so
+		// a door in the wrong state blocked the action; fixed: the nearest door it can be used on
+		bool close = action == "close door";
 		float radius = ai_waypoint_door_radius_tiles * world_units_per_retail_tile;
 		FBox query(actor.pos() - float3(radius), actor.pos() + float3(radius));
 		vector<ObjectRef> ents;
 		m_world->findAll(ents, query, {Flags::door});
 		const Door *best = nullptr;
+		FBox at(actor.pos(), actor.pos());
 		for(auto &ref : ents)
 			if(const Door *door = m_world->refEntity<Door>(ref);
-			   door && distance(door->boundingBox(), FBox(actor.pos(), actor.pos())) <= radius &&
-			   (!best || distance(door->boundingBox(), FBox(actor.pos(), actor.pos())) <
-							 distance(best->boundingBox(), FBox(actor.pos(), actor.pos()))))
+			   door && distance(door->boundingBox(), at) <= radius &&
+			   aiWaypointDoorUsable(close, door->isOpened(), door->isLocked()) &&
+			   (!best || distance(door->boundingBox(), at) < distance(best->boundingBox(), at)))
 				best = door;
-		bool use = best && (action == "close door" ? best->isOpened() :
-													 !best->isOpened() && !best->isLocked());
-		if(use) {
+		if(best) {
 			m_world->sendOrder(new InteractOrder(best->ref()), m_entity_ref);
 			return;
 		}
@@ -1056,8 +1101,11 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 		return send(new UnequipItemOrder(ItemType::weapon, active));
 	// B. hand swap (vfunc 0x53c). The other hand's attack item is 0x5581a0's: an empty Hand1
 	// is the natural punch, an empty Hand2 the natural kick (e.g. the deathclaw gore); only a
-	// unit without that natural weapon skips the step
-	if(aiOtherHandHasAttackItem(!inv.handEmpty(other), other, inv.handIsKick(1)) &&
+	// unit without that natural weapon skips the step (retail bug A17 fixed: and a unit with a
+	// weapon in the active hand, see aiOtherHandHasAttackItem)
+	if(aiOtherHandHasAttackItem(!inv.handEmpty(other), other, inv.handIsKick(1),
+								!inv.handEmpty(active) &&
+									inv.handItem(active).type() == ItemType::weapon) &&
 	   aiSwapsHands(true, usable(other), rangeTiles(inv.handWeapon(active)),
 					rangeTiles(inv.handWeapon(other)), frand()))
 		return send(EquipItemOrder::selectHand(other));
@@ -1778,7 +1826,9 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 		}
 		if(check_flags == 0)
 			corneredCheck(actor, 0, budgeted);
-		if(can_see && chance > 0.3f) {
+		// Retail bug A13: retail sent the attack whatever the check said and it was refused;
+		// fixed: only an attack the check clears (an AP shortfall alone waits) is sent
+		if(can_see && chance > 0.3f && (check_flags & ~attack_bad_ap) == 0) {
 			// Retail per-mode AP costs (catalogue row 15)
 			float atk_cost = float(sp ? sp->weaponAPCost(&actor, mode ? *mode : AttackMode::single, 0) : 4);
 			float single_cost = float(sp ? sp->weaponAPCost(&actor, AttackMode::single, 0) : 4);
