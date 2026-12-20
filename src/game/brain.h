@@ -10,6 +10,10 @@
 namespace game {
 
 class Actor;
+struct MapWaypoint;
+// Retail bug A21 fix: the Waypoint Index of each record of a route (map order), with index-0
+// records after the first given the indices that Next Waypoint Lists name but no record has
+vector<int> routeIndices(const vector<const MapWaypoint *> &);
 
 //TODO: better name
 class Brain {
@@ -198,6 +202,8 @@ class ActorBrain : public Brain {
 	void resetWander(const Actor &actor);
 	// Controller vfunc 0x248 (0x52bc40): wander destination and weight (0: stay)
 	float controllerDest(const Actor &actor, float3 &dest);
+	// 0x5322d0 / 0x533020: arrival radius (retail tiles) at the current route record
+	float routeArrivalRadius() const;
 	// 0x5243c0: the waypoint's facing (first) and Action
 	void waypointAction(Actor &actor, bool first);
 	bool wanderMove(const Actor &actor, const float3 &dest, bool run, bool budgeted);
