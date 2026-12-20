@@ -34,6 +34,8 @@ class LadderMap {
 	struct Column {
 		IBox box;
 		int thin_axis; // 0: x, 2: z
+		// No tile top within reach of the foot (retail bug E1: the ladder hangs in the air)
+		bool foot_in_air = false;
 	};
 	// Stand positions (agent min corner) at the foot and at the top of a column
 	struct Link {

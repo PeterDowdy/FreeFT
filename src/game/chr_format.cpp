@@ -621,9 +621,10 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	// creator wrote the base without the traits, the SP SAVE and premade sheets the current
 	// values) load their values as the current SPECIAL, as before, and get base = current -
 	// the trait modifiers
-	if(special_is_base)
+	if(special_is_base) {
+		premadeBaseSpecialInRange(base_special, loaded.race);
 		soldierSetBaseSpecial(loaded, base_special);
-	else
+	} else
 		soldierDeriveBaseSpecial(loaded);
 
 	// ui24: files from before the 18 MP skills (or without a skill entry) get the skill's
@@ -952,6 +953,12 @@ IColor chr_dialog_layout::selectedIconPixel(IColor c) {
 	};
 	const IColor sel = selected_text_color;
 	return IColor(mix(c.r, sel.r), mix(c.g, sel.g), mix(c.b, sel.b), c.a);
+}
+
+void premadeBaseSpecialInRange(int base[7], const string &race) {
+	const auto &rules = retail::raceRules(race);
+	for(int i = 0; i < 7; i++)
+		base[i] = clamp(base[i], rules.stat_min[i], rules.stat_max[i]);
 }
 
 void retailPremadeSpecial(const int base[7], const string &race, const vector<string> &traits,

@@ -6544,7 +6544,8 @@ void SinglePlayerMode::placeArrivingSquad(bool with_vehicle) {
 	// 0x644 (0x4f5980: slot + 1 for a unit, 100 for a vehicle, so the vehicle is last) and each
 	// takes the spawn formation slot of its list index (retailSpawnSlotOffset). Riders keep
 	// their place inside; everybody else goes through the ring search 0x506660 -> 0x506820 ->
-	// 0x505c20 from the slot (the slot itself is never tested), members on foot before the
+	// 0x505c20 from the slot (the slot itself is never tested; retail bug E4 fixed: for the
+	// vehicle it is), members on foot before the
 	// vehicle. 0x505c20 tests the entity's registered box: the sprite bbox around the cell
 	// (retailCentredBox), against tiles and the other entities' boxes. Afterwards the entity
 	// faces away from the spawn point (0x717860 on pos - spawn). veh17 measured it in bunkers
@@ -6660,9 +6661,10 @@ void SinglePlayerMode::placeArrivingSquad(bool with_vehicle) {
 	}
 	if(!vehicle)
 		return;
+	// retail bug E4 fixed: the vehicle's slot itself is tested first (retail: from ring 1)
 	float3 start = slotPos((int)arriving.size()), pos = start;
 	if(!retailRingSearch(start, float3(retailVehicleSpriteBox(canonicalVehicleType(type))), 128,
-						 occupied, pos))
+						 occupied, pos, true))
 		pos = start;
 
 	m_vehicle.active = true;

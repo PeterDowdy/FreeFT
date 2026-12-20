@@ -68,9 +68,15 @@ inline bool retailFreeCellTest(const float3 &cell_pos, const float3 &size,
 // rings 1..max_rings in retailPlacementRing order (retail cell (x, z) -> FreeFT (-z, -x)).
 // The first cell retailFreeCellTest accepts wins. max_rings: 8, or 128 for vehicles and units
 // (0x506820: 0x80 when the entity's vfunc 0xe8 or 0xdc answers yes).
+// Retail bug E4: the arriving vehicle is put at formation slot 3 (0x4f6720), but the search
+// always starts at ring 1, so slot 3 itself was never used; fixed: `test_start` (the vehicle's
+// arrival) tests the start cell first (ring 0).
 inline bool retailRingSearch(const float3 &start, const float3 &size, int max_rings,
-							 const std::function<bool(const FBox &)> &occupied, float3 &out_pos) {
+							 const std::function<bool(const FBox &)> &occupied, float3 &out_pos,
+							 bool test_start = false) {
 	float3 center(std::ceil(start.x), std::floor(start.y), std::ceil(start.z));
+	if(test_start && retailFreeCellTest(center, size, occupied, out_pos))
+		return true;
 	std::vector<std::pair<int, int>> cells;
 	for(int ring = 1; ring <= max_rings; ring++) {
 		retailPlacementRing(ring, cells);

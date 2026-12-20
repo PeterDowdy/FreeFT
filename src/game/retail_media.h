@@ -74,6 +74,18 @@ struct EnvMusicScheduler {
 	void onBaseStarted(double now, int (*rand15)());
 };
 
+// Retail bug E3: the environment base pick is <family> + (rand % 2 + 1), and for a family with
+// only a "1" file (an _SP1 base: MX_ENV_*_SP1 has no _SP2) half the picks played nothing.
+// Fixed: a picked variant whose file is missing falls back to the other one; 0 if neither
+// exists.
+inline int envMusicVariant(int picked, bool has_1, bool has_2) {
+	bool has_picked = picked == 2 ? has_2 : has_1;
+	if(has_picked)
+		return picked;
+	bool has_other = picked == 2 ? has_1 : has_2;
+	return has_other ? 3 - picked : 0;
+}
+
 // Retail race index (tables/races.txt order, 0..45) of a FreeFT actor proto id ("raider_male",
 // "robot_behemoth", "male:metal_armour", ...); -1 if unknown
 int retailRaceIndex(Str actor_proto);

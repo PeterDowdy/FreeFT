@@ -3330,7 +3330,7 @@ static void testWorld10RetailWorld() {
 	CHECK(near(climbSpeedFactor("characters/LeatherMale", true), 0.5714f));
 	CHECK(near(climbSpeedFactor("characters/Mutant", true), 0.5714f));
 	CHECK(near(climbSpeedFactor("characters/Mutant", false), 0.3810f));
-	CHECK(near(climbSpeedFactor("characters/RaiderMaleHuge", true), 0.0571f)); // retail data
+	CHECK(near(climbSpeedFactor("characters/RaiderMaleHuge", true), 0.5714f)); // retail bug E2 fixed (0.0571)
 	CHECK(climbSpeedFactor("characters/Pipboy", false) > climbSpeedFactor("characters/Pipboy", true));
 	CHECK(near(climbSpeedFactor("no such sprite", true), 0.5714f));
 
@@ -4955,6 +4955,18 @@ static void testVeh17RetailArrivalPlacement() {
 		boxes.back() = retailCentredBox(spawn + float3(1.0f, 0.0f, -9.0f), float3(22, 11, 22));
 		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
 		CHECK(rel(out) == float2(-2.5f, 0.5f));
+		// retail bug E4 fixed: with test_start (the vehicle's arrival) a free slot is used
+		// itself; a blocked one falls back to the rings as before
+		float3 ring_out;
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied,
+							   ring_out));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out,
+							   true));
+		CHECK(out == ring_out); // the slot is blocked here (the member on foot)
+		boxes = {floor_box};
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("APC")), 128, occupied, out,
+							   true));
+		CHECK(rel(out) == float2(-1.5f, 0.0f) && out.y == 2.0f);
 		// no free cell within the rings: false (0x4f6720 then keeps the slot itself)
 		boxes = {floor_box, FBox(0.0f, 2.0f, 0.0f, 400.0f, 40.0f, 400.0f)};
 		CHECK(!retailRingSearch(slot(3), float3(16, 6, 16), 8, occupied, out));
@@ -6435,7 +6447,9 @@ static void testUi26ChrDialogAndPremadeSpecial() {
 			pgo04 = &p;
 	}
 	CHECK(pd04 && pd04->special[0] == 13 && pd04->special[5] == 10);
-	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
+	// retail bug E7 fixed: mp_go04's base CH 0 is clamped to the ghoul's 1, + Gifted = 2
+	// (retail: 0 + 1 = 1)
+	CHECK(pgo04 && pgo04->special[3] == 2 && pgo04->special[4] == 13);
 	// A leveled premade keeps retail's SPECIAL (outside the creator's limits): the server
 	// accepts it by its premade origin (premadeSpecialOrigin), a custom one is checked
 	if(pd04) {
@@ -7035,6 +7049,39 @@ static void testBugfixUiText() {
 	printf("  PASS\n");
 }
 
+// ---- retail-bugfix line, bfu: engine / data (E1-E7) --------------------------------------------
+
+static void testBugfixEngineData() {
+	printf("Testing bugfix engine / data (E2 climb speed, E3 env music pick, E7 premade SPECIAL)...\n");
+	using namespace game;
+	// E2: RaiderMaleHuge climbs like the other humans (retail .spr: a tenth of that)
+	CHECK(std::abs(climbSpeedFactor("characters/RaiderMaleHuge", true) -
+				   climbSpeedFactor("characters/RaiderMaleLarge", true)) < 1e-4f);
+	CHECK(std::abs(climbSpeedFactor("characters/RaiderMaleHuge", false) - 0.5714f) < 1e-4f);
+	// E3: a missing "2" (an _SP1 base) plays "1"; both present: the pick stands
+	CHECK(retail_media::envMusicVariant(2, true, false) == 1);
+	CHECK(retail_media::envMusicVariant(1, true, false) == 1);
+	CHECK(retail_media::envMusicVariant(2, true, true) == 2);
+	CHECK(retail_media::envMusicVariant(1, false, true) == 2);
+	CHECK(retail_media::envMusicVariant(1, false, false) == 0);
+	// E7: a premade base outside the creator rules is clamped to the race's [min, max]
+	{
+		int go02[7] = {5, 15, 5, 1, 5, 6, 5};
+		premadeBaseSpecialInRange(go02, "ghoul");
+		CHECK(go02[1] == retail::raceRules("ghoul").stat_max[1]);
+		int ra04[7] = {11, 5, 5, 0, 5, 5, 5};
+		premadeBaseSpecialInRange(ra04, "human");
+		CHECK(ra04[0] == 10 && ra04[3] == retail::raceRules("human").stat_min[3]);
+		for(const auto &p : mpPremadePool()) {
+			const auto &rules = retail::raceRules(p.race);
+			for(int i = 0; i < 7; i++)
+				CHECK(p.base_special[i] >= rules.stat_min[i] && p.base_special[i] <= rules.stat_max[i]);
+		}
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7157,6 +7204,7 @@ int main() {
 	testMp30IndividualTurnGroups();
 
 	testBugfixUiText();
+	testBugfixEngineData();
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
 }

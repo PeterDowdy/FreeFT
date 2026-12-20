@@ -1568,14 +1568,16 @@ int testBunkerVehicles(const string &map_name) {
 		}
 		ok = ok && walkers == (walker_at ? 1 : 0);
 		float3 o = v.pos - spawn;
-		check(ok, format("% %: % lands at (% %) facing % deg, on foot: % (retail % %)", type,
+		check(ok, format("% %: % lands at (% %) facing % deg, on foot: % (want % %)", type,
 						 what, type, -o.z / 4.0f, -o.x / 4.0f, v.dir_angle * 180.0f / pi, walker,
 						 veh_at.x, veh_at.y));
 	};
-	// Empty bunker (R5.1, R6.4 B02)
-	checkArrival("APC", none, float2(-1.75f, -0.25f), none, "empty bunker");
-	checkArrival("Hummer", none, float2(-1.75f, -0.25f), none, "empty bunker");
-	checkArrival("Tank", none, float2(-1.75f, -0.25f), none, "empty bunker");
+	// Empty bunker (R5.1, R6.4 B02). Retail bug E4 fixed: the slot itself is tested first, so
+	// the APC / Hummer / Tank land on slot 3, (-1.5, 0) (retail: the first ring-1 cell,
+	// (-1.75, -0.25)); Scout / Buggy keep retail's spots (the member on foot is in the slot)
+	checkArrival("APC", none, float2(-1.5f, 0.0f), none, "empty bunker");
+	checkArrival("Hummer", none, float2(-1.5f, 0.0f), none, "empty bunker");
+	checkArrival("Tank", none, float2(-1.5f, 0.0f), none, "empty bunker");
 	checkArrival("Scout", none, float2(-2.25f, 0.75f), float2(-1.0f, -1.75f), "empty bunker");
 	checkArrival("Buggy", none, float2(-2.0f, 0.5f), float2(-1.0f, -1.75f), "empty bunker");
 	// Bunker Alpha with its APC parked or moved (R6.4: measured in B01 only)
@@ -4437,18 +4439,25 @@ int testLadders(const string &map_name, bool verbose) {
 		actor = world->refEntity<Actor>(aref); // (replaced by the armour swaps)
 		break;
 	}
-	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the
-	// retail data (no tile top between the ground at y 15 and the foot at y 60 / 64)
-	for(int c = 0; c < ladders.columnCount(); c++)
-		if(!ladders.link(*navi, c)) {
-			int3 m = ladders.column(c).box.min();
-			bool mid_air = toLower(map_name) == "mission19.xml" &&
-						   (m == int3(648, 60, 327) || m == int3(656, 64, 294));
-			printf("    no stand position%s: %s\n", mid_air ? " (retail foot in mid-air)" : "",
-				   ladders.describeUnlinked(*navi, c).c_str());
-			if(!mid_air)
+	// Every ladder must be usable. Retail bug E1 fixed: mission19's two whose foot hangs in the
+	// air in the retail data (no tile top between the ground at y 15 and the foot at y 60 / 64)
+	// reach down to the ground
+	for(int c = 0; c < ladders.columnCount(); c++) {
+		int3 m = ladders.column(c).box.min();
+		bool mid_air = toLower(map_name) == "mission19.xml" &&
+					   (m == int3(648, 60, 327) || m == int3(656, 64, 294));
+		if(mid_air) {
+			auto *l = ladders.link(*navi, c);
+			printf("    retail bug E1 (foot in mid-air): %s\n",
+				   l ? format("reaches the floor at y %", l->bottom.y).c_str() : "no link");
+			if(!l || l->bottom.y >= m.y)
 				failures++;
 		}
+		if(!ladders.link(*navi, c)) {
+			printf("    no stand position: %s\n", ladders.describeUnlinked(*navi, c).c_str());
+			failures++;
+		}
+	}
 	printf("  %-24s %d ladders, %d with stand positions, %d climbed, %d failed\n",
 		   map_name.c_str(), ladders.columnCount(), (int)links.size(), climbed, failures);
 	return failures;
