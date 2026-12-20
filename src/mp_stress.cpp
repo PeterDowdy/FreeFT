@@ -679,6 +679,37 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 						  to_dest < 1.5f * world_units_per_retail_tile;
 			const Actor *ca = cworld.refEntity<Actor>(c.armour_ref);
 			bool client_ok = ca && (on ? wearsArmour(*ca, c.armour_item) : wearsNoArmour(*ca));
+			// bfa1: a fighting unit that steps into the rest of the walk (knocked back, walking up
+			// to shoot) stops it as it would any walk. If the unit still moved on after the change
+			// the walk went on; else the step is tried again (the AI fixes changed the match's
+			// random draws, and mission02.mod then put a ghoul in the way)
+			auto blocked = [&]() {
+				float3 from = actor->pos(), to = float3(c.armour_dest);
+				float len = distance(from, to), half = actor->boundingBox().width() * 0.5f;
+				for(int n = 0; n < sworld.entityCount(); n++) {
+					const Actor *o = sworld.refEntity<Actor>(n);
+					if(!o || o == actor || o->isDead())
+						continue;
+					FBox box = o->boundingBox();
+					for(float t = 0.0f; t <= len; t += 0.5f) {
+						float3 p = from + (to - from) * (len > 0.0f ? t / len : 0.0f);
+						if(p.x >= box.min().x - half && p.x <= box.max().x + half &&
+						   p.z >= box.min().z - half && p.z <= box.max().z + half)
+							return true;
+					}
+				}
+				return false;
+			};
+			if(!walked && blocked()) {
+				if(distance(actor->pos(), c.armour_at) > 0.25f) {
+					walked = true;
+				} else {
+					c.armour_disturbed++;
+					c.armour_phase = on ? 1 : 3;
+					c.armour_wait = 0;
+					break;
+				}
+			}
 			if(walked)
 				(on ? c.armour_on_walk : c.armour_off_walk) = true;
 			else

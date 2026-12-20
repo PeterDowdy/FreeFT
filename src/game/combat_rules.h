@@ -482,8 +482,9 @@ int retailEncounterTeam(const char *align, int &next_critter_team);
 enum class AITactic { hold, advance, retreat, flank };
 // Attack movement modes (FUN_00515130 / 0x516310 / 0x515990): 0 = fire from here, 1 = approach,
 // 2 = back off (out of line of fire), 3 = flank, 4 = back off (too close), 5 = approach to
-// cover, 6 = flank to cover
-enum class AIAttackMove { fire, approach, retreat, flank, back_off, advance_cover, flank_cover };
+// cover, 6 = flank to cover, 7 = a cornered unit's cover (0x5192e0: tall cover, >= feet + 20)
+enum class AIAttackMove { fire, approach, retreat, flank, back_off, advance_cover, flank_cover,
+						  cornered_cover };
 // Attack execute (0x519d50) mode choice. range/dist in retail tiles (dist between the units'
 // edges); in_range: the attack check (0x6115f0) reports no range problem; can_hit: line of fire
 // (0x5173c0); chance: hit chance %; reposition: BaseAI +0x21a (set with 80 % after every shot,
@@ -510,7 +511,9 @@ inline float aiAttackStepTiles(AIAttackMove m, float dist) {
 // blocking objects in the search box, one qualifies when its top is >= the unit's feet + 0.3
 // (mode 7: + 20), its centre is >= 11 tiles from the target (16 for retreat), its distance to
 // the target differs from the unit's by >= 3 tiles, and (approach modes) it is not farther from
-// the unit than the target / (retreat modes) not nearer. The nearest qualifying object wins; the
+// the unit than the target / (back-off modes) it is farther from the target than the unit.
+// Retail bug A3: the back-off test compared the cover's distance to the unit (cover at least as
+// far from the unit as the target is); fixed: its distance to the target. The nearest qualifying object wins; the
 // spot is its side facing away from the target, pushed out by a quarter of the unit's size.
 // All values in retail tiles, y up. Returns false when nothing qualifies.
 struct AICoverBox {
@@ -518,6 +521,16 @@ struct AICoverBox {
 };
 bool aiPickCoverSpot(const float unit_pos[3], float unit_size, const float target_pos[3],
 					 AIAttackMove mode, const AICoverBox *boxes, int count, float out[3]);
+// BaseAI 0x5192e0, a unit whose attack failed with check flags != 0 (A4: its four "Flee" bumps
+// now bump MoveFlee). It becomes cornered (+0x239) when it repeated the same move at least 3
+// times (+0x22d, 0x525b00), is not repositioning (+0x21a), is hurt (vfunc 0x300 != 0), took
+// damage within the last 30 s and the target is out of range (0x10) or too close (0x400).
+bool aiCorneredStarts(int move_repeats, bool reposition, float damage_fraction,
+					  double since_damage, int flags);
+// After the target update: no target and hurt less than 2 s ago (or never): flee; hurt more
+// than 30 s ago: no longer cornered; else go on (prone, wait, cover or flee).
+enum class AICornered { flee, calm, go_on };
+AICornered aiCorneredStep(bool has_target, double since_damage);
 // MoveFlee (controller vfunc 0x264 = 0x52d790): flee 30 tiles straight away from the nearest
 // threat, if one is within sqrt(70000) tiles; otherwise there is nothing to flee from.
 constexpr float ai_flee_distance_tiles = 30.0f, ai_flee_threat_range_sq = 70000.0f;
@@ -542,10 +555,11 @@ constexpr float ai_stationary_home_sq = 2.0f;
 constexpr float ai_sleeping_sight_tiles = 3.0f;
 // Controller event log (0x52e270 / 0x52d6b0): the Attack floor holds while the controller's
 // latest tookDamage / seeTarget / hearCombat event from a living source is no older than
-// (Aggression - P + 10) * 1.5 s, and also when there is no such event.
+// (Aggression - P + 10) * 1.5 s. Retail bug A10: with no such event 0x52d6b0 returns 1 and the
+// floor was held for good; fixed: no event, no floor (nothing to keep attacking for).
 inline bool aiAttackFloorActive(bool has_event, double since_event, int aggression,
 								int move_priority) {
-	return !has_event || since_event <= double(aiAttackFloorSeconds(aggression, move_priority));
+	return has_event && since_event <= double(aiAttackFloorSeconds(aggression, move_priority));
 }
 
 // ---------------------------------------------------------------------------
@@ -640,6 +654,12 @@ inline bool aiOtherHandHasAttackItem(bool other_holds_item, int other_hand, bool
 }
 bool aiSwapsHands(bool active_usable, bool other_usable, float active_range_tiles,
 				  float other_range_tiles, float rand01);
+// 0x520ac0 step C: the backpack weapon with the best hit chance (0..100) is equipped when it
+// beats the active weapon's chance (retail bug A11: retail equipped it only if it reached
+// farther; fixed)
+inline bool aiEquipsBackpackWeapon(float best_chance, float active_chance) {
+	return best_chance > active_chance;
+}
 // Cyborg General (actor vfunc 0x13c): the fire mode cycles once the ammo total moved by at least
 // (rand < 0.1 ? 0 : 1) - trunc(r * r * -3)
 int aiGeneralModeThreshold(float rand_a, float rand_b);
@@ -882,18 +902,18 @@ inline int retailSentryAimLocation(bool aimed, int location) {
 }
 
 // BaseAI reaction fire (turn-based). The turn end 0x513490 arms the unit (actor +0xfe8, vfunc
-// 0x808(1)) when BaseAI vfunc 0x2c0 (0x514b00: +0x201 > 0.5) holds and AP / max AP (vfunc
-// 0x5a4 = 0x56ff70: +0x289 / +0xcae) is > 1.0. The TB turn start (0x570260) sets AP to max AP,
-// so only AP above the maximum arms it (retail quirk: practically never).
+// 0x808(1)) when BaseAI vfunc 0x2c0 (0x514b00: +0x201 > 0.5) holds and the unit has AP left.
+// Retail bug A1: 0x513490 and 0x518ec0 call vfunc 0x5a4 (0x56ff70: AP / max AP) where the BaseAI
+// think's own "AP left" test (0x512d6f) calls its neighbour 0x5a0 (0x56ff60: AP +0x289), both
+// against 1.0 (0x7fc564). The TB turn start (0x570260) sets AP to max AP, so retail armed only
+// with AP above the maximum: practically never. Fixed: the AP itself, > 1.0 arms, < 1.0 disarms.
 // BaseAI +0x201 = the weight (priority) of the demeanour 0x51e520 last picked (the sorted
 // list's top entry, +0x1b9 [3]); also read by 0x51e520 (TB and > 0.6: vfunc 0x598(-1)) and
 // 0x51fa40 (>= 6.5). vfunc 0x2c0 = 0x514b00: weight > 0.5.
 inline bool aiReactionFireReady(float demeanour_weight) { return demeanour_weight > 0.5f; }
-inline bool aiReactionFireArms(bool attack_ready, float ap, float max_ap) {
-	return attack_ready && max_ap > 0.0f && ap / max_ap > 1.0f;
-}
+inline bool aiReactionFireArms(bool attack_ready, float ap) { return attack_ready && ap > 1.0f; }
 // 0x518ec0, the BaseAI think (0x512b24 -> 0x512c18) while it is not the unit's turn: an armed
-// unit whose AP / max AP is below 1.0 is disarmed. Otherwise the active item must be a weapon
+// unit with AP below 1.0 is disarmed (A1 fixed, as above). Otherwise the active item must be a weapon
 // (vfunc 0xbc) with ammo (0x68c) that CanUseItem (0x570) accepts, the target update (0x5203c0)
 // must find a living (0x480), hostile (0x5e31e0) target and the attack check (0x6115f0) must
 // report no flag at all; then 0x522b30 picks the mode and the unit attacks (vfunc 0x4a0 =
@@ -909,8 +929,8 @@ AIAttackMove aiAttackMoveFlags(AITactic tactic, float weapon_range, float dist, 
 // (0x808bb0) below 0.02 (0x7fd940), outside MP, keeps overwatch armed and makes the attack free
 inline bool retailTwitchGamerKeeps(float rand15) { return rand15 * 3.0518e-5f < 0.02f; }
 enum class AiReactionFire { disarm, hold, fire };
-AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
-								  bool can_use, bool target_ok, int attack_flags);
+AiReactionFire aiReactionFireStep(float ap, bool is_weapon, bool has_ammo, bool can_use,
+								  bool target_ok, int attack_flags);
 
 
 // fin20: a player's attack command out of reach (BOS.exe 0x546760): only a weapon whose mode

@@ -75,12 +75,21 @@ class ActorBrain : public Brain {
 	bool isEnemy(int faction_id) const;
 
 	// Retail trigger AI priorities (catalogue §5g "Player Priority - *"):
-	// Kill Unit (Controller +0x1b9): + 10 to the target score of these units (0x5206f0; only
-	// hostile units score at all). Kill Player sets the Aggression (0x528330, retail quirk).
+	// Kill Unit (Controller +0x1b9): + 10 to the target score of these units (0x5206f0). Retail
+	// bug A8: only hostile units scored at all, so Kill Unit on a non-hostile unit did nothing;
+	// fixed: a tagged unit scores (and is a target candidate once seen) whatever its alignment.
+	// Kill Player: the same for every unit of the named player (retail bug A7: retail only set
+	// the Aggression, 0x528330).
 	// Aggression (retail 0..10, Controller +0x217): MoveFlee only once damage >= aggression/10
 	// (retail gate) and the Attack floor timer (0x52d6b0). Starts at the unit's .mis Controller
 	// value (default 10).
 	void setPriorityTargets(vector<EntityRef> targets) { m_priority_targets = std::move(targets); }
+	void setKillPlayerTargets(vector<EntityRef> targets) {
+		m_kill_player_targets = std::move(targets);
+	}
+	bool isKillTarget(EntityRef ref) const {
+		return isOneOf(ref, m_priority_targets) || isOneOf(ref, m_kill_player_targets);
+	}
 	void setAggression(int level) { m_aggression = level; }
 	int aggression() const { return m_aggression; }
 	// "Player Priority - Move State" (Controller +0x1bd, .mis "Move Type Priority")
@@ -221,10 +230,29 @@ class ActorBrain : public Brain {
 	double m_weapon_eval_time = -100.0;
 	bool m_burst = true;
 	int m_general_ammo = -1;
-	// BaseAI +0x21b: 1 from the constructor, set by a dodge (0x518a03), cleared when Attack
-	// starts (0x519c45); read by the hold-fire gate (0x51aeb4) and the target update (0x5203c0)
-	bool m_dodged = true;
+	// BaseAI +0x21b: set by a dodge (0x518a03), cleared when Attack starts (0x519c45); read by
+	// the hold-fire gate (0x51aeb4) and the target update (0x5203c0). Retail bug A9: the
+	// constructor sets it to 1, so units that never dodged dropped their target half the time;
+	// fixed: it starts clear (a unit that has not dodged has nothing to re-think)
+	bool m_dodged = false;
 	double m_hold_fire_until = -1.0; // BaseAI +0x1f5 (Attack hold-fire wait)
+	// BaseAI 0x5192e0 (a unit that cannot attack its target): +0x239 cornered (events are
+	// ignored while set, 0x51e1dd; MoveFlee skips its gate, 0x51b2c9), +0x23a went to cover.
+	// Cleared by Attack start (0x519c51) and MoveWander start (0x51c1c0).
+	bool m_cornered = false, m_covered = false;
+	// Move helper 0x525b00: the last 1 (running demeanour weight <= 0.5) or 4 moves (unit
+	// position, destination, run); +0x22d = how many of them equal the new move
+	struct MoveRecord {
+		float3 from, to;
+		bool run;
+	};
+	vector<MoveRecord> m_move_history;
+	int m_move_repeats = 0;
+	double m_took_damage_time = -1.0; // the unit's latest tookDamage (controller 0x52df60)
+	// 0x51e7b0 with "MoveFlee": bump(1.0) (retail bug A4: retail passed "Flee", no such name)
+	void bumpFlee();
+	// 0x5192e0 with the attack check's flags; false: Attack ends (MoveFlee was bumped)
+	bool corneredCheck(Actor &actor, int flags, bool budgeted);
 
 	// Demeanour start (> 0: runs) and execute (false: finished, weight reset) bodies
 	float startDemeanour(AIDemeanour d, Actor &actor, Actor *target, bool can_see, bool budgeted);
@@ -238,9 +266,9 @@ class ActorBrain : public Brain {
 	bool executeAlarm(Actor &actor);
 	void executeAttack(Actor &actor, Actor *target, bool can_see, bool budgeted);
 	// BaseAI reaction fire (0x513490 arms, 0x518ec0 fires while it is not the unit's turn):
-	// armed flag (actor +0xfe8) and the AP / max AP it was armed with
+	// armed flag (actor +0xfe8) and the AP it kept from its turn
 	bool m_reaction_armed = false;
-	float m_reaction_ap = 0.0f, m_reaction_max_ap = 0.0f;
+	float m_reaction_ap = 0.0f;
 	void reactionFire(Actor &actor);
 	// Attack movement 0x515130: true when a move was started
 	bool attackMove(Actor &actor, const Actor &target, AIAttackMove mode, float range_tiles,
@@ -270,7 +298,7 @@ class ActorBrain : public Brain {
 	EntityRef m_corpse;
 	bool m_corpse_started = false;
 	mutable string m_last_message;
-	vector<EntityRef> m_priority_targets;
+	vector<EntityRef> m_priority_targets, m_kill_player_targets;
 	int m_aggression = ai_default_aggression;
 };
 

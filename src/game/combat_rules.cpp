@@ -605,6 +605,20 @@ AIAttackMove aiAttackMoveFlags(AITactic tactic, float range, float dist, int fla
 	}
 }
 
+bool aiCorneredStarts(int move_repeats, bool reposition, float damage_fraction,
+					  double since_damage, int flags) {
+	return move_repeats >= 3 && !reposition && damage_fraction != 0.0f && since_damage >= 0.0 &&
+		   since_damage <= 30.0 && (flags & (attack_bad_range | attack_too_close));
+}
+
+AICornered aiCorneredStep(bool has_target, double since_damage) {
+	if(!has_target && since_damage < 2.0) // also -1: no tookDamage record
+		return AICornered::flee;
+	if(since_damage > 30.0)
+		return AICornered::calm;
+	return AICornered::go_on;
+}
+
 bool aiPickCoverSpot(const float unit[3], float unit_size, const float target[3], AIAttackMove mode,
 					 const AICoverBox *boxes, int count, float out[3]) {
 	auto dist3 = [](const float *a, const float *b) {
@@ -613,7 +627,7 @@ bool aiPickCoverSpot(const float unit[3], float unit_size, const float target[3]
 	};
 	using M = AIAttackMove;
 	float d_unit_target = dist3(unit, target);
-	float min_top = unit[1] + 0.3f;
+	float min_top = unit[1] + (mode == M::cornered_cover ? 20.0f : 0.3f);
 	float min_target_dist = mode == M::retreat ? 16.0f : 11.0f;
 	int best = -1;
 	float best_score = 0.0f;
@@ -631,7 +645,8 @@ bool aiPickCoverSpot(const float unit[3], float unit_size, const float target[3]
 			continue;
 		if((mode == M::advance_cover || mode == M::approach) && d_obj_unit > d_unit_target)
 			continue;
-		if((mode == M::back_off || mode == M::retreat) && d_unit_target > d_obj_unit)
+		// A3 fixed: retail tested d_unit_target > d_obj_unit (the cover's distance to the unit)
+		if((mode == M::back_off || mode == M::retreat) && d_obj_target < d_unit_target)
 			continue;
 		float score = 5.0f / std::max(d_obj_unit, 0.001f);
 		if(score > best_score) {
@@ -650,9 +665,12 @@ bool aiPickCoverSpot(const float unit[3], float unit_size, const float target[3]
 	out[0] = dir[0] <= 0.0f ? b.min[0] : b.max[0];
 	out[2] = dir[2] <= 0.0f ? b.min[2] : b.max[2];
 	out[1] = b.min[1];
-	// |dx| > 2 |dz|: centred along z (the x-centring branch can never be taken: retail quirk)
+	// |dx| > 2 |dz|: centred along z; |dz| > 2 |dx|: centred along x. Retail bug A3: the x branch
+	// tested |dx| > 2 |dz| again and could never run; fixed
 	if(std::fabs(dir[0]) > 2.0f * std::fabs(dir[2]))
 		out[2] = (b.min[2] + b.max[2]) * 0.5f;
+	else if(std::fabs(dir[2]) > 2.0f * std::fabs(dir[0]))
+		out[0] = (b.min[0] + b.max[0]) * 0.5f;
 	float push = unit_size * 0.25f;
 	for(int i = 0; i < 3; i++)
 		out[i] += dir[i] * push;
@@ -739,7 +757,8 @@ bool aiTargetUpdateDropsTarget(bool flag_21b, float rand01, bool attack_floor) {
 
 float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,
 					bool visible) {
-	if(alignment >= 0)
+	// A8 fixed: a Kill Unit target scores whatever the alignment (retail: hostile ones only)
+	if(alignment >= 0 && !kill_unit_tag)
 		return 0.0f;
 	float score = threat_record * 0.1f * (1.0f / 3.0f) + (1.0f - dist_tiles * (1.0f / 30.0f)) * 0.5f +
 				  (0.5f - float(alignment) * 0.05f);
@@ -914,9 +933,9 @@ RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_
 	return RetailSentryShot::face;
 }
 
-AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
-								  bool can_use, bool target_ok, int attack_flags) {
-	if(max_ap <= 0.0f || ap / max_ap < 1.0f)
+AiReactionFire aiReactionFireStep(float ap, bool is_weapon, bool has_ammo, bool can_use,
+								  bool target_ok, int attack_flags) {
+	if(ap < 1.0f)
 		return AiReactionFire::disarm;
 	if(!is_weapon || !has_ammo || !can_use || !target_ok || attack_flags != 0)
 		return AiReactionFire::hold;
