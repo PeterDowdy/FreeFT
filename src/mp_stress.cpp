@@ -65,6 +65,7 @@ struct StressOptions {
 	bool skills = false; // Allow XP on; even bots sneak (MP sneak detection, kill XP)
 	bool chems = false;  // bot00 uses a chem, a book and a trap from a hand, then disarms it
 	bool review_sheet = false; // bot00's first soldier is leveled on the MP review sheet (fin22)
+	bool commanded = false;	   // fin28: bot00's attack command sets the SentryAI commanded target
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -160,6 +161,8 @@ void printUsage(const char *prog) {
 		   "                      on the MP review sheet (Edit Char.); the server must keep its\n"
 		   "                      XP, level HP and unspent points (Custom Characters on)\n"
 		   "  --desync            bot01 reports out of sync; the others must see it once\n"
+		   "  --commanded         bot00 attacks bot01's (held) soldier once: the server keeps\n"
+		   "                      shooting it (SentryAI commanded target, CTB) until a move\n"
 		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
 		   prog);
@@ -228,6 +231,9 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--chems") == 0) {
 			opts.chems = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--commanded") == 0) {
+			opts.commanded = true;
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--review-sheet") == 0) {
 			opts.review_sheet = true;
@@ -392,6 +398,12 @@ struct MatchChecks {
 	float3 armour_at;
 	bool armour_on_walk = false, armour_off_walk = false, armour_replicated = false;
 	int armour_failures = 0;
+	// fin28 (--commanded): bot00's soldier gets one attack command on bot01's soldier (held: no
+	// orders of its own, kept alive); the server sets the commanded target and attacks again
+	// without another command; a move command clears it
+	int cmd_phase = 0, cmd_wait = 0, cmd_tries = 0, cmd_attacks = 0;
+	EntityRef cmd_shooter, cmd_target;
+	bool cmd_set = false, cmd_refired = false, cmd_cleared = false, cmd_was_attacking = false;
 	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
 	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
 	std::set<EntityRef> kits_verified;
@@ -594,6 +606,96 @@ void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef 
 		}
 		break;
 	}
+	}
+}
+
+void driveCommanded(DeathMatchServer &dms, World &sworld, World &cworld, const GameClient &cur,
+					MatchChecks &c) {
+	if(c.cmd_phase >= 4)
+		return;
+	Actor *shooter = c.cmd_shooter ? sworld.refEntity<Actor>(c.cmd_shooter) : nullptr;
+	Actor *target = c.cmd_target ? sworld.refEntity<Actor>(c.cmd_target) : nullptr;
+	if(c.cmd_phase > 0 && (!shooter || shooter->isDead() || !target || target->isDead())) {
+		c.cmd_phase = 0; // somebody died: another try
+		c.cmd_target = EntityRef();
+	}
+	if(c.cmd_phase == 0) {
+		if(c.cmd_tries > 20)
+			return;
+		shooter = nullptr;
+		for(const auto &pc : cur.pcs)
+			if(Actor *a = sworld.refEntity<Actor>(pc.entityRef()); a && !a->isDead() && !a->isDying()) {
+				shooter = a;
+				break;
+			}
+		target = nullptr;
+		for(int n = 0; shooter && n < sworld.entityCount() && !target; n++) {
+			Actor *a = sworld.refEntity<Actor>(n);
+			bool own = false;
+			for(const auto &pc : cur.pcs)
+				own |= a && pc.entityRef() == a->ref();
+			if(a && !own && !a->isDead() && !a->isDying() && a->combatSheet())
+				target = a;
+		}
+		if(!shooter || !target)
+			return; // (squads not spawned yet)
+		c.cmd_tries++;
+		int3 spot;
+		float3 want = shooter->pos() + float3(1.5f, 0.0f, 0.0f) * world_units_per_retail_tile;
+		if(!sworld.findClosestPos(spot, (int3)shooter->pos(), IBox(int3(want), int3(want) + int3(1)),
+								  shooter->ref()))
+			return;
+		c.cmd_shooter = shooter->ref();
+		c.cmd_target = target->ref();
+		target->setPos(float3(spot));
+		target->fixPosition();
+		target->setOrder(POrder(new IdleOrder()), true);
+		target->replicate();
+		shooter->setOrder(POrder(new IdleOrder()), true);
+		shooter->faceAt(target->boundingBox().center());
+		shooter->replicate();
+		c.cmd_phase = 1;
+		c.cmd_wait = 0;
+		c.cmd_attacks = 0;
+		return;
+	}
+	c.cmd_wait++;
+	// keep the target where it is and alive
+	target->setHitPoints(target->maxHitPoints());
+	bool attacking = shooter->currentOrder() == OrderTypeId::attack &&
+					 shooter->lastAttackTarget() == c.cmd_target;
+	if(attacking && !c.cmd_was_attacking)
+		c.cmd_attacks++;
+	c.cmd_was_attacking = attacking;
+	switch(c.cmd_phase) {
+	case 1: // one attack command through the client
+		if(c.cmd_wait == 10) {
+			cworld.sendOrder(new AttackOrder(shooter->validateAttackMode(none), c.cmd_target),
+							 c.cmd_shooter);
+			c.cmd_phase = 2;
+			c.cmd_wait = 0;
+		}
+		break;
+	case 2: // the server sets the target and attacks again on its own (AP refill in CTB)
+		if(dms.commandedTarget(c.cmd_shooter) == c.cmd_target)
+			c.cmd_set = true;
+		if(c.cmd_attacks >= 2) {
+			c.cmd_refired = true;
+			c.cmd_phase = 3;
+			c.cmd_wait = 0;
+		} else if(c.cmd_wait > 1200) {
+			c.cmd_phase = 3; // no second attack
+			c.cmd_wait = 0;
+		}
+		break;
+	case 3: // a move command clears it
+		if(c.cmd_wait == 1)
+			cworld.sendOrder(new MoveOrder(int3(shooter->pos()), false), c.cmd_shooter);
+		if(c.cmd_wait > 30) {
+			c.cmd_cleared = !dms.commandedTarget(c.cmd_shooter);
+			c.cmd_phase = 4;
+		}
+		break;
 	}
 }
 
@@ -1375,6 +1477,10 @@ int main(int argc, char **argv) {
 							if(opts.chems && i == 0 && cur && server_world && tick >= 300)
 								driveArmour(*server_world, *slot.world, *cur, checks.chem_ref,
 											checks);
+							if(opts.commanded && i == 0 && cur && server_world && tick >= 240)
+								if(auto *dms = dynamic_cast<DeathMatchServer *>(
+									   server_world->gameMode()))
+									driveCommanded(*dms, *server_world, *slot.world, *cur, checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -1515,6 +1621,8 @@ int main(int argc, char **argv) {
 										break; // --medic: odd bots keep their AP for First Aid
 									if(opts.chems && i == 0)
 										break; // --chems: bot00 keeps its AP for the items
+									if(opts.commanded && (i == 0 || pc.entityRef() == checks.cmd_target))
+										continue; // --commanded: the shooter and the target are held
 									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
 										if(slot.world->sendOrder(order, pc.entityRef())) {
 											total_orders++;
@@ -1734,6 +1842,10 @@ int main(int argc, char **argv) {
 			   checks.armour_failures > 0)
 				check_failures.push_back("armour put on / taken off mid-walk stopped the walk");
 		}
+		// fin28: the commanded target in MP CTB
+		if(opts.commanded && (!checks.cmd_set || !checks.cmd_refired || !checks.cmd_cleared))
+			check_failures.push_back("the attack command's commanded target was not kept / shot / "
+									 "cleared on the server");
 		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
 			check_failures.push_back("a Say: did not reach the other players' views");
 		if(opts.hosted) {
@@ -1835,6 +1947,10 @@ int main(int argc, char **argv) {
 		if(opts.chems)
 			printf("Backpack use:       mentats used=%d; book used=%d\n",
 				   (int)checks.pack_chem_used, (int)checks.pack_book_used);
+		if(opts.commanded)
+			printf("Commanded target:   set=%d refired=%d (attacks %d) cleared=%d tries=%d\n",
+				   (int)checks.cmd_set, (int)checks.cmd_refired, checks.cmd_attacks,
+				   (int)checks.cmd_cleared, checks.cmd_tries);
 		if(opts.chems)
 			printf("Armour mid-walk:    on=%d off=%d client=%d failures=%d tries=%d\n",
 				   (int)checks.armour_on_walk, (int)checks.armour_off_walk,

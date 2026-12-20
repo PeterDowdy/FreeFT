@@ -4588,7 +4588,21 @@ void SinglePlayerMode::clearSentryTargets(EntityRef unit) {
 
 void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 	if(combatMode() != CombatMode::ctb) {
-		m_auto_attacks.clear();
+		// fin28: outside CTB the attack command does not touch the commanded target (0x546760
+		// calls 0x2e0 only with world+0x427 == 0) and the SentryAI does not think on the unit's
+		// turn (0x53df00 -> 0x7fc): the target stays, unused, until a clearing command, its
+		// death or CTB again; off the unit's turn an armed overwatch think shoots it first
+		for(auto it = m_auto_attacks.begin(); it != m_auto_attacks.end();) {
+			const Actor *actor = m_world.refEntity<Actor>(it->first);
+			const ThinkingEntity *target = m_world.refEntity<ThinkingEntity>(it->second.target);
+			if(!actor || actor->isDead() || !target || target->isDead()) {
+				it = m_auto_attacks.erase(it);
+				continue;
+			}
+			it->second.issued = false;
+			it->second.wait = 0.0;
+			++it;
+		}
 		return;
 	}
 	for(auto it = m_auto_attacks.begin(); it != m_auto_attacks.end();) {
@@ -4884,6 +4898,7 @@ void SinglePlayerMode::advanceITBUnifiedTurn() {
 						selectPC(pc_idx.pc_id);
 						actor->setBonusAC(0);
 						rpg.ap = effectiveMaxAP(rpg);
+						rpg.overwatch = false; // fin28: 0x509bd0, the unit's turn starts
 						pushToast("ITB Turn: " + p->character().name() + " (Seq " +
 								  std::to_string(rpg.sequence()) + ") - AP Refilled!");
 						return;
@@ -4920,6 +4935,7 @@ void SinglePlayerMode::endTurn() {
 			for(const auto &pc_entry : client_it->second.pcs) {
 				SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 				rpg.ap = effectiveMaxAP(rpg);
+				rpg.overwatch = false; // fin28: 0x509bd0, the squad's turn starts
 				if(Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 					if(!actor->isDead())
 						actor->setBonusAC(0);
@@ -5371,21 +5387,103 @@ bool SinglePlayerMode::toggleOverwatch() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
-	if(!rpg->overwatch) {
-		// Manual p.18: Overwatch is a TB button that "can only be selected at the beginning of a
-		// character's turn"; reason.txt log_overwatchRequiresAP "requires full action points".
-		if(!isTurnBasedMode(combatMode())) {
-			pushToast("Overwatch is only available in turn-based combat");
-			return false;
-		}
-		if(rpg->ap + 0.01f < effectiveMaxAP(*rpg)) {
-			pushToast(m_pc->character().name() + " requires full action points for Overwatch");
-			return false;
-		}
+	// fin28: the overwatch command (dispatcher 0x576819) only arms: AP / max AP (vfunc 0x5a4)
+	// below 1.0 -> log_overwatchRequiresAP; else log_overwatchEnabled, vfunc 0x808(1) (+0xfe8)
+	// and the unit's turn ends (0x5072c0, TB / ITB only). Nothing disarms it but the unit's next
+	// turn start (0x509bd0 -> 0x808(0)) and its next attack (0x54dc40)
+	if(rpg->overwatch)
+		return true;
+	// Manual p.18: Overwatch is a TB button that "can only be selected at the beginning of a
+	// character's turn"
+	if(!isTurnBasedMode(combatMode())) {
+		pushToast("Overwatch is only available in turn-based combat");
+		return false;
 	}
-	rpg->overwatch = !rpg->overwatch;
-	pushToast(m_pc->character().name() + (rpg->overwatch ? " Overwatch ON" : " Overwatch OFF"));
-	return rpg->overwatch;
+	if(m_enemy_turn)
+		return false;
+	if(rpg->ap + 0.01f < effectiveMaxAP(*rpg)) {
+		pushToast(m_pc->character().name() + " requires full action points for Overwatch");
+		return false;
+	}
+	rpg->overwatch = true;
+	pushToast(m_pc->character().name() + " Overwatch ON");
+	endUnitTurnForOverwatch();
+	return true;
+}
+
+// fin28: 0x5072c0 after arming: the unit's turn ends (0x50a1a0 clears its +0xb2 0x40 bit); when
+// no unit of the side has its turn left the next side's turn starts. ITB: the next unit's turn.
+// Squad TB: FreeFT's squad units have no turn of their own (End Turn ends the squad's), so the
+// squad's turn passes once every living, conscious member is armed.
+void SinglePlayerMode::endUnitTurnForOverwatch() {
+	CombatMode mode = combatMode();
+	if(mode == CombatMode::itb) {
+		endTurn();
+		return;
+	}
+	if(mode != CombatMode::turn_based)
+		return;
+	auto client_it = m_clients.find(0);
+	if(client_it == m_clients.end())
+		return;
+	for(const auto &pc_entry : client_it->second.pcs) {
+		const Actor *a = m_world.refEntity<Actor>(pc_entry.entityRef());
+		const SoldierRPG &r = soldierRPG(pc_entry.character().name());
+		if(a && !a->isDead() && !a->isDying() && !r.unconscious && !r.overwatch)
+			return;
+	}
+	endTurn();
+}
+
+bool SinglePlayerMode::sentryOwnTurn(int pc_index) const {
+	CombatMode mode = combatMode();
+	if(!isTurnBasedMode(mode))
+		return true; // 0x570be0: always outside TB / ITB
+	if(m_enemy_turn)
+		return false;
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return false;
+	// arming overwatch ended the unit's turn (0x5072c0 -> 0x50a1a0)
+	if(const SoldierRPG *r = soldierRPGForEntity(p->entityRef()); r && r->overwatch)
+		return false;
+	return mode != CombatMode::itb || pc_index == m_active_pc;
+}
+
+// fin28: 0x509bd0, the start of a side's turn: every unit of the side is disarmed (0x808(0))
+void SinglePlayerMode::disarmOverwatch(EntityRef unit) {
+	if(SoldierRPG *rpg = soldierRPGForEntity(unit))
+		rpg->overwatch = false;
+}
+
+// fin28: the attack's AP part of 0x54dc40 (actor vfunc 0x4c4, run by the attack animation's
+// fire event 0x5e2cc8): off the unit's turn (0x7fc) with overwatch armed (0x80c) the attack
+// costs nothing. Then, with Twitch Gamer (perk 98, +0xf22) and a world-RNG roll below 0.02
+// outside MP (0x7c9), the log shows log_twitchGamer and the attack costs nothing either;
+// otherwise overwatch is disarmed (0x808(0)). FreeFT charges an attack when it is ordered, so
+// the Twitch Gamer roll gives that charge back.
+void SinglePlayerMode::onRetailAttack(EntityRef unit, float charged_ap) {
+	PCIndex pc_idx = findPC(unit);
+	SoldierRPG *rpg = isValidIndex(pc_idx) ? soldierRPGForEntity(unit) : nullptr;
+	if(!rpg)
+		return;
+	if(rpg->overwatch && !sentryOwnTurn(pc_idx.pc_id))
+		charged_ap = 0.0f; // the overwatch shot was free
+	if(combatMode() == CombatMode::real_time)
+		charged_ap = 0.0f;
+	bool twitch = perkRank(*rpg, "Twitch Gamer") > 0 &&
+				  retailTwitchGamerKeeps(float(m_world.retailRand15()));
+	if(!twitch) {
+		rpg->overwatch = false;
+		return;
+	}
+	if(charged_ap > 0.0f)
+		rpg->ap = min(effectiveMaxAP(*rpg), rpg->ap + charged_ap);
+	string user = combat_text::actorName(m_world.refEntity<Actor>(unit));
+	string text = locale::get("log_twitchGamer", "<user> displays some twitch gamer skills.");
+	for(size_t pos; (pos = text.find("<user>")) != string::npos;)
+		text.replace(pos, 6, user);
+	combat_text::post(text, combat_text::MsgClass::status);
 }
 
 bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
@@ -7373,7 +7471,8 @@ void SinglePlayerMode::restoreSentryState(bool state_restored) {
 		rpg.sentry_next_pursue = now + sv.repath;
 		if(const ThinkingEntity *t = living(sv.target))
 			rpg.sentry_target = t->ref();
-		if(const ThinkingEntity *t = living(sv.user_target); t && combatMode() == CombatMode::ctb) {
+		// (fin28: in every combat mode; outside CTB it waits, see updateAutoAttacks)
+		if(const ThinkingEntity *t = living(sv.user_target)) {
 			AutoAttack aa;
 			aa.target = t->ref();
 			if(sv.user_mode >= 0 && sv.user_mode < count<AttackMode>)
@@ -8525,6 +8624,7 @@ void SinglePlayerMode::tick(double time_diff) {
 							for(const auto &pc_entry : client_it->second.pcs) {
 								SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 								rpg.ap = effectiveMaxAP(rpg);
+								rpg.overwatch = false; // fin28: 0x509bd0, the squad's turn starts
 								if(Actor *a = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 									if(!a->isDead())
 										a->setBonusAC(0);
@@ -9402,60 +9502,8 @@ void SinglePlayerMode::tick(double time_diff) {
 												  full_refill_seconds);
 			}
 
-			// Overwatch (Manual p.18): TB only, fires during another character's turn.
-			CombatMode ow_cm = campaignState().combat_mode;
-			bool ow_turn_ok = isTurnBasedMode(ow_cm) && m_enemy_turn;
-			if(rpg.overwatch && !rpg.unconscious && ow_turn_ok &&
-			   actor->currentOrder() == OrderTypeId::idle) {
-				const Weapon &ow_weapon = actor->inventory().weapon();
-				AttackMode ow_mode =
-					ow_weapon.hasRangedAttack() ? AttackMode::single : AttackMode::punch;
-				float ow_cost = float(weaponAPCost(actor, ow_mode, 0));
-				float weapon_range =
-					ow_weapon.hasRangedAttack() ? ow_weapon.range(AttackMode::single) : 4.0f;
-				float max_ow_range =
-					min(65.0f, weapon_range > 1.0f ? weapon_range : (ow_weapon.hasRangedAttack() ? 65.0f : 4.0f));
-				bool has_ammo =
-					!ow_weapon.needAmmo() || actor->inventory().ammo().count > 0;
-				bool can_fire =
-					has_ammo && (ow_cm == CombatMode::real_time || rpg.ap >= ow_cost);
-				if(can_fire) {
-					Actor *closest_hostile = nullptr;
-					float closest_dist = max_ow_range;
-					bool best_is_moving = false;
-					for(int n = 0; n < m_world.entityCount(); n++) {
-						Actor *other = m_world.refEntity<Actor>(n);
-						if(!other || other->factionId() <= 0 || other->isDead())
-							continue;
-						float d = distance(actor->pos(), other->pos());
-						if(d > max_ow_range || !actor->canSee(other->ref(), false))
-							continue;
-						auto ord = other->currentOrder();
-						bool is_moving =
-							ord && (*ord == OrderTypeId::move || *ord == OrderTypeId::track);
-						if(m_enemy_turn && is_moving && !best_is_moving) {
-							best_is_moving = true;
-							closest_dist = d;
-							closest_hostile = other;
-						} else if((!m_enemy_turn || is_moving == best_is_moving) &&
-								  d <= closest_dist) {
-							closest_dist = d;
-							closest_hostile = other;
-						}
-					}
-					if(closest_hostile) {
-						auto fire_mode =
-							ow_weapon.hasRangedAttack() ? Maybe<AttackMode>(AttackMode::single) : none;
-						actor->setOrder(POrder(new AttackOrder(fire_mode, closest_hostile->ref())),
-										true);
-						if(ow_cm != CombatMode::real_time)
-							rpg.ap = max(0.0f, rpg.ap - ow_cost);
-						// Retail overwatch does not stop the target's movement, and it is a single
-						// shot: "fire a shot during another character's turn" (Manual p.18).
-						rpg.overwatch = false;
-					}
-				}
-			}
+			// fin28: overwatch fires through the SentryAI think (0x53df00 off the unit's turn with
+			// +0xfe8 armed), in the squad sentry loop below
 
 			FBox actor_box = actor->boundingBox();
 			bool pc_in_radiation = false;
@@ -9649,8 +9697,12 @@ void SinglePlayerMode::tick(double time_diff) {
 	if(!overlapping_radiation)
 		m_in_radiation_zone = false;
 
-	// Squad AI stances for all alive idle PCs in CTB and Real-Time modes
-	if(combatMode() == CombatMode::real_time || combatMode() == CombatMode::ctb) {
+	// Squad AI stances for all alive idle PCs in CTB and Real-Time modes. fin28: in TB / ITB the
+	// SentryAI think (0x53df00) returns at once on the unit's own turn (vfunc 0x7fc = 0x570be0)
+	// and unless overwatch is armed (vfunc 0x80c, +0xfe8): it runs only for an armed unit off its
+	// turn, which is retail's overwatch
+	const bool tb_sentry = isTurnBasedMode(combatMode());
+	{
 		Actor *leader = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
 		int follow_slot = 1;
 		for(int i = 0; i < pcCount(); i++) {
@@ -9668,6 +9720,9 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(rpg.in_vehicle || rpg.unconscious || actor->hasPendingOrders() ||
 			   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
 				continue;
+			if(tb_sentry && (!rpg.overwatch || sentryOwnTurn(i)))
+				continue;
+			const bool overwatch_think = tb_sentry;
 
 			SentryMode sentry = sentryMode(i);
 			// Commanded target (+0x1bd): FreeFT's CTB persistent attack. Retail's 0x53f480 looks
@@ -9682,7 +9737,7 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(sentry == SentryMode::passive)
 				rpg.sentry_alert = false;
 			if(m_squad_stance == SquadStance::follow && sentry == SentryMode::passive &&
-			   !commanded) {
+			   !commanded && !rpg.overwatch) {
 				if(!is_active && leader && !leader->isDead() &&
 				   distance(actor->pos(), leader->pos()) > 14.0f) {
 					float3 target =
@@ -9695,7 +9750,7 @@ void SinglePlayerMode::tick(double time_diff) {
 								(int)std::lround(target.z));
 					actor->setOrder(POrder(new MoveOrder(dest_i, true)), true);
 				}
-			} else if(sentry != SentryMode::passive || commanded) {
+			} else if(sentry != SentryMode::passive || commanded || rpg.overwatch) {
 				// Retail SentryAI (0x53df00 think, 0x53f480 target search; combat_rules.h)
 				double now = m_world.currentTime();
 				if(now < rpg.sentry_next_think)
@@ -9762,7 +9817,9 @@ void SinglePlayerMode::tick(double time_diff) {
 						unit.dist_sq = dt * dt;
 						enemies.push_back(unit);
 					}
-					auto search = retailSentrySearch(retail_mode, false, commanded.index(), cmd_ok,
+					// (armed: the Off / Defensive tests 0x53edd0 / 0x53ee40 fail in every mode, so
+					// an overwatch unit searches as Aggressive after its commanded target)
+					auto search = retailSentrySearch(retail_mode, rpg.overwatch, commanded.index(), cmd_ok,
 													 attackers, enemies);
 					// Defensive: an enemy in sight but no attacker flashes the tab (Manual p.17)
 					rpg.sentry_alert = search.alert;
@@ -9784,7 +9841,8 @@ void SinglePlayerMode::tick(double time_diff) {
 						bool ready = actor->retailSentryReady(*best_hostile, active);
 						bool other_ready = !ready && active == 0 && held_weapon &&
 										   actor->retailSentryReady(*best_hostile, 1);
-						auto swap = retailSentryHandSwap(ready, true, active, held_weapon, other_ready);
+						auto swap = retailSentryHandSwap(ready, !overwatch_think, active, held_weapon,
+														 other_ready);
 						if(swap == RetailHandSwap::swap_back)
 							continue;
 						if(swap == RetailHandSwap::swap) {
@@ -9827,9 +9885,10 @@ void SinglePlayerMode::tick(double time_diff) {
 					if(!vmode)
 						continue;
 					AttackMode mode = *vmode;
-					// 0x6115f0 (0x610d20 with param_7 = 1): every flag; AP only in CTB
+					// 0x6115f0 (0x610d20 with param_7 = 1): every flag, the AP one (0x80) included
+					// (0x61125b tests the AP in every mode; only FreeFT's AP-free mode has none)
 					RetailAttackCheck check;
-					if(combatMode() == CombatMode::ctb)
+					if(combatMode() != CombatMode::real_time)
 						check.ap = rpg.ap;
 					int flags = actor->retailAttackFlags(mode, *best_hostile, -1, check);
 					int chance = int(actor->estimateHitChance(w, best_hostile) * 100.0f);
@@ -9860,7 +9919,9 @@ void SinglePlayerMode::tick(double time_diff) {
 					}
 					if(shot == RetailSentryShot::face) {
 						// 0x53eaf6..0x53ed83: the unit only turns to the target (at once, no
-						// animation; its turn: always in real time)
+						// animation; its turn: always in real time, never for an overwatch think)
+						if(overwatch_think)
+							continue;
 						FBox tbox = best_hostile->boundingBox();
 						if(length((tbox.center() - abox.center()).xz()) > 0.01f)
 							actor->faceAt(tbox.center());
@@ -9877,7 +9938,9 @@ void SinglePlayerMode::tick(double time_diff) {
 													   w.proto().canCallShot(mode));
 					int zone = aimed ? rpg.sentry_aim_zone : 0;
 					float ap_cost = float(weaponAPCost(actor, mode, zone));
-					if(combatMode() != CombatMode::ctb || rpg.ap >= ap_cost) {
+					// fin28: an overwatch shot is free (0x54dc40: off the unit's turn with +0xfe8
+					// armed the attack's AP become 0); the attack then disarms (onRetailAttack)
+					if(overwatch_think || combatMode() != CombatMode::ctb || rpg.ap >= ap_cost) {
 						if(combatMode() == CombatMode::ctb)
 							rpg.ap = max(0.0f, rpg.ap - ap_cost);
 						auto *order = new AttackOrder(mode, best_hostile->ref());

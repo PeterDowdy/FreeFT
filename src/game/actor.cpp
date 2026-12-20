@@ -229,17 +229,9 @@ void Actor::copyUnitState(const Actor &rhs) {
 // replacement takes over here, when World swaps it in: the unit's state as it is now, its
 // running and queued orders (the move with its path, climb, Alt reserve), its AI and its
 // reaction delay, and it plays the same animation with the new sprite.
-void Actor::takeOverFrom(Entity &old_entity) {
-	if(old_entity.typeId() != EntityId::actor)
-		return;
-	Actor &old = static_cast<Actor &>(old_entity);
-	copyUnitState(old);
-	m_move_vec = old.m_move_vec;
-	m_internal_order = false;
-
-	// The animation of the old sprite, picked again for the new one (no frame events: the actor
-	// is not in the world yet)
-	Action::Type action = old.m_action;
+// fin27 / fin28: the walk / run / idle / climb animation of `action` for the unit's stance and
+// active weapon (-1 for other actions)
+int Actor::retailAnimIdFor(Action::Type action) const {
 	int anim_id = -1;
 	if(isOneOf(action, Action::climb, Action::climb_up, Action::climb_down)) {
 		anim_id = m_proto.climbAnimId(action);
@@ -250,6 +242,35 @@ void Actor::takeOverFrom(Entity &old_entity) {
 		if(anim_id == -1)
 			anim_id = m_proto.animId(action, m_stance, WeaponClass::unarmed);
 	}
+	return anim_id;
+}
+
+// fin28: taking an item out of a hand slot (0x554b90; also when a put-in 0x5546b0 replaces one)
+// re-sets the current animation by its name (vfunc 0x368 = 0x541430, not while it is "Attack"):
+// the active weapon's variant, from its first frame (0x5df6d0). FreeFT re-picks the walk / run /
+// idle / climb animation and restarts it.
+void Actor::retailReplayAnimation() {
+	if(m_action == Action::attack)
+		return;
+	int anim_id = retailAnimIdFor(m_action);
+	if(anim_id != -1)
+		restartSequence(anim_id);
+}
+
+void Actor::takeOverFrom(Entity &old_entity) {
+	if(old_entity.typeId() != EntityId::actor)
+		return;
+	Actor &old = static_cast<Actor &>(old_entity);
+	copyUnitState(old);
+	m_move_vec = old.m_move_vec;
+	m_internal_order = false;
+
+	// The animation of the old sprite, picked again for the new one (no frame events: the actor
+	// is not in the world yet). fin28: from its first frame, as retail: the armour hook 0x5bf690
+	// sets the new sprite (vfunc 0x10) and the sequence again by name (vfunc 0xc = 0x5e2ab0 ->
+	// 0x5df6d0, which reloads the frame list from the start, +0x135, with a fresh frame timer)
+	Action::Type action = old.m_action;
+	int anim_id = retailAnimIdFor(action);
 	if(anim_id == -1) {
 		action = Action::idle;
 		anim_id = m_proto.animId(action, m_stance, equippedWeaponClass());
@@ -817,9 +838,13 @@ bool Actor::setOrder(POrder &&order, bool force) {
 		// SentryAI's targets (0x576c8a -> 0x2c4 = 0x53edb0: current target +0x1b9 and the
 		// commanded one +0x1bd, which FreeFT's CTB persistent attack models); an attack sets a new
 		// commanded target (0x2e0); Stop, stances and inventory commands keep them
-		if(commandClearsSentryTargets(type))
+		if(commandClearsSentryTargets(type)) {
 			if(auto *sp = SinglePlayerMode::activeInstance())
 				sp->clearSentryTargets(ref());
+			else if(auto *dm = world() ? dynamic_cast<DeathMatchServer *>(world()->gameMode()) :
+										 nullptr)
+				dm->clearCommandedTarget(ref()); // fin28: MP the same
+		}
 		bool delayed = retailCommandDelayed(type);
 		if(isClimbing()) {
 			// fin25: an attack (0x546760) or a stance change (0x5464d0) is refused while the unit
@@ -982,7 +1007,9 @@ bool Actor::runInventoryCommandNow(const Order &order) {
 			} else if(!(equip.m_item.type() == ItemType::weapon &&
 						m_inventory.handItem(hand) == equip.m_item &&
 						Weapon(equip.m_item).maxAmmo() > 0)) {
-				m_inventory.equipHand(item_id, hand, max(1, equip.m_count));
+				bool replaces = !m_inventory.handItem(hand).isDummy();
+				if(m_inventory.equipHand(item_id, hand, max(1, equip.m_count)) && replaces)
+					retailReplayAnimation();
 			}
 		}
 		replicate();
@@ -1001,7 +1028,10 @@ bool Actor::runInventoryCommandNow(const Order &order) {
 			int hand = unequip.m_hand >= 0 && unequip.m_hand < ActorInventory::num_hands ?
 						   unequip.m_hand :
 						   m_inventory.activeHand();
+			bool held = !m_inventory.handItem(hand).isDummy();
 			m_inventory.unequipHand(hand);
+			if(held)
+				retailReplayAnimation();
 		} else {
 			m_inventory.unequip(unequip.m_item_type);
 		}

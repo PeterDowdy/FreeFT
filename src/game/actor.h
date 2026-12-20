@@ -470,6 +470,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// crouching / prone becomes a walk and clears it (0x541430); the actor reset sets 1
 	// (0x56ab49); not saved. FreeFT: MoveOrder sets it to its effective run.
 	bool retailRunFlag() const { return m_retail_run; }
+	// target of the unit's last attack order (set when it starts)
+	EntityRef lastAttackTarget() const { return m_last_attack_target; }
 	void setRetailRunFlag(bool run) { m_retail_run = run; }
 	// The current order is the SentryAI walk-up to a commanded melee target (0x53e58d)
 	bool isSentryWalkUp() const;
@@ -565,6 +567,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool handleOrder(TrackOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(AttackOrder &, EntityEvent, const EntityEventParams &) override;
 	void retailAttackAlignment(EntityRef target);
+	void retailAttackFired(const AttackOrder &);
+	int retailAnimIdFor(Action::Type) const;
+	void retailReplayAnimation();
 	bool handleOrder(ChangeStanceOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(InteractOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(DropItemOrder &, EntityEvent, const EntityEventParams &) override;

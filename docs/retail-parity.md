@@ -16,8 +16,9 @@ says what that means, where the rules come from, and which known differences are
   free roaming / camping / terrain on the world map, the ending-choice dialog, the synthetic
   mission debrief, FreeFT's toolbar, hotkeys, key hints and overlay labels, options retail does
   not have, FreeFT-only items, explosion breaching, the force-based knockdown roll, the fumble
-  table, the Shift-click burst, the 60-unit hearing radius and the race choice in the
-  single-player character creator.
+  table, the Shift-click burst, the 60-unit hearing radius, FreeFT's own overwatch (nearest moving
+  enemy, AP charged, switched off again by the button; retail's overwatch is the SentryAI
+  shooting off the unit's turn) and the race choice in the single-player character creator.
 * **No invented content.** Where retail has no data (for example missing art), the port does not
   make something up.
 
@@ -50,7 +51,10 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 ### Open at the time of writing
 
-None.
+| Area | Difference | Next step |
+|---|---|---|
+| Multiplayer | Sentry modes: retail gives human MP squads the same SentryAI as in single player (0x4e0130), so Defensive / Aggressive and the threshold act in multiplayer. In this port MP units always use Off (an attack command's commanded target is followed). | A sentry-mode message to the server and per-unit sentry state there. |
+| Multiplayer | Overwatch in MP turn-based games: retail's overwatch command has no multiplayer test (0x576819). This port's MP turn-based mode has no per-unit turns and no overwatch command. | Per-unit turns and AP in MP turn-based games, then the overwatch message. |
 
 ### FreeFT's own formats and tools
 

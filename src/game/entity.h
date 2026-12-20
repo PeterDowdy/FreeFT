@@ -162,6 +162,9 @@ class Entity : public EntityWorldProxy {
 	static Entity *construct(MemoryStream &);
 
 	virtual Entity *clone() const = 0;
+	// index of the current frame of the running sequence
+	int frameIdx() const { return m_frame_idx; }
+	int seqIdx() const { return m_seq_idx; }
 
 	virtual FlagsType flags() const = 0;
 	virtual EntityId typeId() const = 0;
@@ -211,6 +214,8 @@ class Entity : public EntityWorldProxy {
 	virtual void onPickupEvent() {}
 
 	void playSequence(int seq_id, bool handle_events = true);
+	// fin28: from the first frame even when it is the sequence running now (retail 0x5df6d0)
+	void restartSequence(int seq_id, bool handle_events = false);
 	// Jumps to the last frame of the current sequence (no frame events are triggered).
 	void finishSequence();
 
