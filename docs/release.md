@@ -19,6 +19,7 @@ GitHub Actions builds FreeFT packages for three systems:
 
    ```
    git tag -a retail-parity-v1.0.0 -m "FreeFT retail parity 1.0.0" <commit>
+   # or, for the bugfix line: git tag -a retail-bugfix-v1.0.0 -m "FreeFT retail bugfix 1.0.0" <commit>
    git push origin retail-parity-v1.0.0
    ```
 
@@ -39,7 +40,8 @@ artifacts, and publishes nothing. GitHub offers this only once `release.yml` is 
 branch (`main`); the tag trigger works from any branch, since a tag push runs the workflow file
 of the tagged commit.
 
-Only tags matching `retail-parity-v*` publish. The `main` line has no release tag pattern yet;
+Tags matching `retail-parity-v*` (the retail-exact line) and `retail-bugfix-v*` (the line with
+retail's bugs fixed, branch `retail-bugfix-1.0.0`) publish. The `main` line has no release tag pattern yet;
 to publish it, add its pattern (e.g. `v*`) to `release.yml`, next to `retail-parity-v*`, and to
 the `if:` of its `publish` job.
 

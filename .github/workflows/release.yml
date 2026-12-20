@@ -1,4 +1,4 @@
-# Publishes a FreeFT release: pushing a tag retail-parity-vX.Y.Z builds the Windows, Linux and
+# Publishes a FreeFT release: pushing a tag retail-parity-vX.Y.Z or retail-bugfix-vX.Y.Z builds the Windows, Linux and
 # macOS packages and attaches them, with SHA256SUMS, to the GitHub release of that tag (created if
 # it does not exist yet). Started by hand (workflow_dispatch), it only builds the packages, as
 # workflow artifacts, and publishes nothing. See docs/release.md.
@@ -9,6 +9,7 @@ on:
   push:
     tags:
       - 'retail-parity-v*'
+      - 'retail-bugfix-v*'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +38,7 @@ jobs:
 
   publish:
     needs: [version, build]
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'retail-parity-v')
+    if: github.ref_type == 'tag' && (startsWith(github.ref_name, 'retail-parity-v') || startsWith(github.ref_name, 'retail-bugfix-v'))
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -63,9 +64,16 @@ jobs:
 
       - name: Release notes
         run: |
+          LINE=${TAG%-v*}; NUM=${TAG##*-v}
+          if [ "$LINE" = retail-bugfix ]; then
+            ABOUT="the port of Fallout Tactics: Brotherhood of Steel 1.27 with the bugs that shipped in
+          retail fixed ([docs/retail-bugfixes.md](https://github.com/${GH_REPO}/blob/${TAG}/docs/retail-bugfixes.md))."
+          else
+            ABOUT="the retail-exact port of Fallout Tactics: Brotherhood of Steel 1.27, quirks and bugs
+          included."
+          fi
           cat > notes.md <<NOTES
-          FreeFT ${TAG#retail-parity-v} from the \`retail-parity\` line: the retail-exact port of
-          Fallout Tactics: Brotherhood of Steel 1.27, quirks and bugs included.
+          FreeFT ${NUM} from the \`${LINE}\` line: ${ABOUT}
 
           You need your own copy of Fallout Tactics 1.27; the packages contain no game data.
           Unpack the package for your system, run \`convert -p <Fallout Tactics folder> all\` in
@@ -86,7 +94,8 @@ jobs:
       - name: Create or update the release
         run: |
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "FreeFT retail parity ${TAG#retail-parity-v}" \
+            LINE=${TAG%-v*}
+            gh release create "$TAG" --verify-tag --title "FreeFT ${LINE//-/ } ${TAG##*-v}" \
               --notes-file notes.md
           fi
           gh release upload "$TAG" dist/* --clobber
