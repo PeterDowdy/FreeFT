@@ -6913,6 +6913,61 @@ static void testMp29SentryOverwatchMp() {
 	printf("  PASS\n");
 }
 
+static void testMp30IndividualTurnGroups() {
+	printf("Testing mp30 MP Individual / Squad turn groups (0x50b160, 0x510a90, 0x57d910)...\n");
+	using namespace game;
+	// a unit's key share: current PE x AP / max AP (0x50b160 with 0x5a4)
+	CHECK_NEAR(retailTurnGroupUnitKey(7, 10.0f, 10.0f), 7.0f, 1e-5f);
+	CHECK_NEAR(retailTurnGroupUnitKey(8, 5.0f, 10.0f), 4.0f, 1e-5f);
+	CHECK_NEAR(retailTurnGroupUnitKey(8, 3.0f, 0.0f), 0.0f, 1e-5f);
+	// highest key first; equal keys keep their order (the insertion sort 0x510a90 / 0x510310)
+	{
+		float keys[] = {5.0f, 7.0f, 5.0f, 9.0f, 7.0f};
+		auto order = retailTurnGroupOrder(keys, 5);
+		CHECK(order.size() == 5);
+		CHECK(order[0] == 3 && order[1] == 1 && order[2] == 4 && order[3] == 0 && order[4] == 2);
+		float many[20];
+		for(int i = 0; i < 20; i++)
+			many[i] = float(i % 3);
+		auto o2 = retailTurnGroupOrder(many, 20);
+		for(int i = 0; i + 1 < 20; i++) {
+			CHECK(many[o2[i]] >= many[o2[i + 1]]);
+			if(many[o2[i]] == many[o2[i + 1]])
+				CHECK(o2[i] < o2[i + 1]);
+		}
+		CHECK(retailTurnGroupOrder(keys, 0).empty());
+	}
+	// the leftover AP as AC (0x814 = 0x57d910: ftol of the AP, truncated)
+	CHECK(retailLeftoverApAC(7.9f) == 7);
+	CHECK(retailLeftoverApAC(0.4f) == 0);
+	CHECK(retailLeftoverApAC(0.0f) == 0);
+	CHECK(retailLeftoverApAC(-2.0f) == 0);
+	// game.turnBasedMulti 0 / 1 / 2 goes through the game setup (0x485f20 shows Off (CTB) /
+	// Individual / Squad); out of range values are clamped
+	{
+		MpGameSetup setup;
+		CHECK(setup.turn_based == 0);
+		setup.turn_based = 1;
+		auto mem = memorySaver();
+		setup.save(mem);
+		auto loader = memoryLoader(mem.data());
+		MpGameSetup back;
+		back.load(loader);
+		CHECK(back.turn_based == 1);
+		back.turn_based = 7;
+		back.sanitize();
+		CHECK(back.turn_based == 2);
+		net::ServerConfig cfg;
+		cfg.applyGameSetup(setup);
+		CHECK(cfg.m_turn_based == 1);
+		CHECK(cfg.gameSetup().turn_based == 1);
+	}
+	CHECK(string(locale::get("optionsGame_turnBased_on", "Individual")) == "Individual");
+	CHECK(string(locale::get("log_outOfTime", "<user> run out of time.")) == "<user> run out of time.");
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7032,6 +7087,7 @@ int main() {
 	testUi27ChrListAndTextCentring();
 	testFin28CommandedTargetOverwatch();
 	testMp29SentryOverwatchMp();
+	testMp30IndividualTurnGroups();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

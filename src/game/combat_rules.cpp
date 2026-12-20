@@ -944,6 +944,21 @@ float retailMoveStepCost(float tiles, int stance, bool climb, bool tunnel_rat, i
 
 bool retailOverwatchArms(float ap, float max_ap) { return max_ap > 0.0f && ap + 0.01f >= max_ap; }
 
+float retailTurnGroupUnitKey(int perception, float ap, float max_ap) {
+	return max_ap > 0.0f ? float(perception) * (ap / max_ap) : 0.0f;
+}
+
+std::vector<int> retailTurnGroupOrder(const float *keys, int count) {
+	std::vector<int> order(count);
+	for(int i = 0; i < count; i++)
+		order[i] = i;
+	// 0x510a90 / 0x510310: insertion; a group moves in front of every group with a lower key
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return keys[a] > keys[b]; });
+	return order;
+}
+
+int retailLeftoverApAC(float ap) { return ap > 0.0f ? int(ap) : 0; }
+
 RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve) {
 	RetailMoveStep out;
 	out.ap = ap;

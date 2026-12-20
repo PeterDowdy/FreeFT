@@ -564,6 +564,23 @@ class Controller {
 	bool handleRetailHotkey(const InputEvent &);
 	void retailSelectMember(int idx, bool modify);
 	void retailSelectAll();
+	// mp30: the squad the player commands: SP the campaign squad, MP the client's own squad
+	// (retail MP squads are commanded like SP ones: selection +0xb2 0x40 of the local player's
+	// units (vfunc 0x480), multi-select, every command for each selected unit)
+	int squadCount() const;
+	const game::PlayableCharacter *squadPC(int idx) const;
+	const game::Actor *squadActor(int idx) const; // living (not dead / dying) or null
+	int squadActiveIndex() const;
+	void squadSelect(int idx);
+	// Individual turn-based (SP ITB, MP Individual): only the active unit may be selected
+	bool squadSelectRefused(int idx) const;
+	// MP: the living selected units (the active one first), the units commands go to
+	vector<game::EntityRef> mpSelectedUnits() const;
+	// MP Individual mode: select the unit whose turn it is when it is ours (0x509bd0 sets its
+	// +0xb2 0x40 bit)
+	void mpFollowTurnUnit();
+	int m_mp_active_pc = 0;
+	game::EntityRef m_mp_followed_turn_unit;
 	void beginSkilldexSkill(int row);
 	void retailEndCharacterTurn();
 	void retailToggleTurnBased();

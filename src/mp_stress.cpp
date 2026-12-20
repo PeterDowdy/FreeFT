@@ -69,7 +69,8 @@ struct StressOptions {
 	bool commanded = false;	   // fin28: bot00's attack command sets the SentryAI commanded target
 	bool sentry_mp = false;	   // mp29: bot00's soldier in sentry Off / Aggressive (CTB)
 	bool overwatch_mp = false; // mp29: turn-based server; bot00 arms overwatch
-	bool turn_based = false;   // mp29: the server's turn-based option (game.turnBasedMulti)
+	int turn_based = 0;		   // mp29 / mp30: game.turnBasedMulti (0 Off, 1 Individual, 2 Squad)
+	int turn_time = 0;		   // mp30: net.turnTimeLimit (seconds, 0 = none)
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -173,7 +174,12 @@ void printUsage(const char *prog) {
 		   "  --overwatch-mp      Turn-based server: bot00 asks for overwatch with spent AP\n"
 		   "                      (refused) and full AP (armed, the soldier's turn ends); an\n"
 		   "                      enemy next to it is shot for free, which disarms it (--churn 0)\n"
-		   "  --turn-based        The server's turn-based option\n"
+		   "  --turn-based        The server's turn-based option (Squad)\n"
+		   "  --individual        With --turn-based: Individual mode (one unit at a time). Checks\n"
+		   "                      the group order (PE x AP / max AP, highest first), that only\n"
+		   "                      the active unit takes orders, End Turn (leftover AP -> AC),\n"
+		   "                      the AP refill at each round's end, the client's active unit\n"
+		   "  --turn-time <s>     net.turnTimeLimit in seconds (a group's turn ends on time)\n"
 		   "  --help              Show this help\n",
 		   prog);
 }
@@ -250,10 +256,17 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--overwatch-mp") == 0) {
 			opts.overwatch_mp = true;
-			opts.turn_based = true;
+			opts.turn_based = max(opts.turn_based, 2);
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--turn-based") == 0) {
-			opts.turn_based = true;
+			opts.turn_based = opts.turn_based == 1 ? 1 : 2;
+		} else if(std::strcmp(argv[i], "--individual") == 0) {
+			opts.turn_based = 1;
+		} else if(std::strcmp(argv[i], "--turn-time") == 0) {
+			const char *val = requireValue("--turn-time");
+			if(!val)
+				return false;
+			opts.turn_time = std::atoi(val);
 		} else if(std::strcmp(argv[i], "--review-sheet") == 0) {
 			opts.review_sheet = true;
 			opts.squads = true;
@@ -438,6 +451,18 @@ struct MatchChecks {
 	float ow_full_ap = 0.0f, ow_shooter_ap = 0.0f;
 	bool ow_tb_move_paid = false, ow_refused = false, ow_armed = false, ow_client_armed = false,
 		 ow_fired = false, ow_free = false, ow_disarmed = false;
+	// mp30 (--individual): the turn groups seen on the server every tick, bot00's driver
+	int ind_last_idx = -2, ind_passes = 0, ind_rounds = 0, ind_timer_passes = 0;
+	EntityRef ind_last_unit;
+	double ind_last_timer = 0.0;
+	int ind_not_single = 0, ind_unsorted = 0, ind_bad_order = 0, ind_bad_active = 0,
+		ind_own_turn_bad = 0, ind_refill_bad = 0, ind_refill_checks = 0, ind_bad_key = 0;
+	int ind_phase = 0, ind_wait = 0, ind_tries = 0;
+	EntityRef ind_active, ind_other;
+	float ind_other_ap = 0.0f, ind_active_full = 0.0f, ind_ap_left = 0.0f;
+	float3 ind_other_pos;
+	bool ind_refused = false, ind_active_paid = false, ind_ended = false, ind_ac_ok = false,
+		 ind_client_seen = false, ind_client_own_ok = true;
 	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
 	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
 	std::set<EntityRef> kits_verified;
@@ -955,6 +980,137 @@ void driveOverwatchMp(DeathMatchServer &dms, World &sworld, DeathMatchClient &dm
 		if(c.ow_wait > 30) {
 			c.ow_disarmed = !dms.sentryView(c.ow_shooter).armed;
 			c.ow_phase = 6;
+		}
+		break;
+	}
+}
+
+// mp30 (--individual): the server's turn groups every tick. Individual mode (world+0x427 = 1):
+// one unit per group (0x509700), groups by key highest first (0x510a90: mean PE x AP / max AP,
+// 0x50b160), the active unit is the current group's, the next group follows in the list (or
+// the first after the round's end, when every unit has its full AP again: 0x50ae90), and only
+// the active unit has its own turn (vfunc 0x7fc)
+void observeTurnGroups(DeathMatchServer &dms, World &sworld, MatchChecks &c) {
+	if(dms.turnBasedMode() != 1)
+		return;
+	const auto &groups = dms.turnGroups();
+	int idx = dms.turnGroupIndex();
+	if(idx < 0 || idx >= (int)groups.size())
+		return;
+	for(int g = 0; g < (int)groups.size(); g++) {
+		if(groups[g].units.size() != 1)
+			c.ind_not_single++;
+		if(g + 1 < (int)groups.size() && groups[g].key < groups[g + 1].key)
+			c.ind_unsorted++;
+	}
+	EntityRef active = dms.activeTurnUnit();
+	if(active != groups[idx].units[0])
+		c.ind_bad_active++;
+	if(idx != c.ind_last_idx || active != c.ind_last_unit) {
+		if(c.ind_last_idx >= 0) {
+			c.ind_passes++;
+			if(c.ind_last_timer < 0.1)
+				c.ind_timer_passes++;
+			if(idx <= c.ind_last_idx) { // the round's end: the first group again
+				if(idx != 0)
+					c.ind_bad_order++;
+				c.ind_rounds++;
+				for(const auto &g : groups)
+					for(EntityRef ref : g.units)
+						if(const Actor *a = sworld.refEntity<Actor>(ref); a && !a->isDead()) {
+							c.ind_refill_checks++;
+							// the first group's unit may already have moved this tick
+							if(ref != active && dms.sentryView(ref).ap != dms.sentryView(ref).max_ap)
+								c.ind_refill_bad++;
+							// the key: current PE x AP / max AP (full AP: PE)
+							const SoldierRPG *sheet = a->combatSheet();
+							if(ref != active && sheet && std::abs(g.key - float(sheet->per)) > 0.01f)
+								c.ind_bad_key++;
+						}
+			}
+		}
+		c.ind_last_idx = idx;
+		c.ind_last_unit = active;
+	}
+	c.ind_last_timer = dms.turnTimeRemaining();
+	int own = 0;
+	for(const auto &g : groups)
+		for(EntityRef ref : g.units)
+			if(dms.unitOwnTurn(ref) && ref != active)
+				own++;
+	if(own > 0)
+		c.ind_own_turn_bad++;
+}
+
+// mp30 (--individual): on a turn of one of bot00's soldiers, its other soldier is ordered to
+// walk (refused: not its turn), the active one walks (paid from its AP), then End Turn (0x0d):
+// its leftover AP become its AC (0x814) and the next group's turn starts
+void driveIndividualMp(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, World &cworld,
+					   const GameClient &cur, MatchChecks &c) {
+	if(dmc.turnBasedMode() == 1 && dmc.activeTurnUnit() && dmc.activeTurnUnit() == dms.activeTurnUnit())
+		c.ind_client_seen = true;
+	for(const auto &pc : cur.pcs)
+		if(pc.entityRef() != dmc.activeTurnUnit() && dmc.unitOwnTurn(pc.entityRef()))
+			c.ind_client_own_ok = false;
+	if(c.ind_phase >= 4)
+		return;
+	auto own = livingPCs(sworld, cur);
+	if(c.ind_phase == 0) {
+		if(c.ind_tries > 20 || own.size() < 2 || dms.activeTurnClient() != dmc.currentClientId())
+			return;
+		EntityRef active = dms.activeTurnUnit();
+		Actor *a = sworld.refEntity<Actor>(active);
+		if(!a || !dms.unitOwnTurn(active) || dms.unitAP(active) < 4.0f)
+			return;
+		c.ind_tries++;
+		c.ind_active = active;
+		c.ind_other = own[0]->ref() == active ? own[1]->ref() : own[0]->ref();
+		c.ind_active_full = dms.unitAP(active);
+		c.ind_other_ap = dms.unitAP(c.ind_other);
+		c.ind_other_pos = sworld.refEntity<Actor>(c.ind_other)->pos();
+		c.ind_phase = 1;
+		c.ind_wait = 0;
+		int3 dest = int3(c.ind_other_pos) + int3(3, 0, 0) * int(world_units_per_retail_tile);
+		cworld.sendOrder(new MoveOrder(dest, false), c.ind_other);
+		int3 dest2 = int3(a->pos()) + int3(0, 0, 1) * int(world_units_per_retail_tile);
+		cworld.sendOrder(new MoveOrder(dest2, false), c.ind_active);
+		return;
+	}
+	Actor *active = sworld.refEntity<Actor>(c.ind_active);
+	Actor *other = sworld.refEntity<Actor>(c.ind_other);
+	if(!active || active->isDead() || !other || other->isDead() ||
+	   (c.ind_phase < 3 && dms.activeTurnUnit() != c.ind_active)) {
+		c.ind_phase = 0; // the turn passed (timer) or a soldier died: try on a later turn
+		return;
+	}
+	c.ind_wait++;
+	switch(c.ind_phase) {
+	case 1:
+		if(dms.unitAP(c.ind_active) < c.ind_active_full - 0.01f)
+			c.ind_active_paid = true;
+		if(c.ind_wait >= 30) {
+			c.ind_refused = dms.unitAP(c.ind_other) == c.ind_other_ap &&
+							distance(other->pos(), c.ind_other_pos) < 0.5f;
+			c.ind_phase = 2;
+			c.ind_wait = 0;
+		}
+		break;
+	case 2:
+		if(c.ind_wait >= 6 && (active->currentOrder() == OrderTypeId::idle || c.ind_wait >= 40)) {
+			dmc.sendEndUnitTurn(c.ind_active);
+			c.ind_phase = 3;
+			c.ind_wait = 0;
+		}
+		break;
+	case 3:
+		if(dms.activeTurnUnit() != c.ind_active) {
+			c.ind_ended = true;
+			// the turn is over: no more steps are paid (0x55ba20 needs its own turn)
+			c.ind_ap_left = dms.unitAP(c.ind_active);
+			c.ind_ac_ok = active->bonusAC() == retailLeftoverApAC(c.ind_ap_left);
+			c.ind_phase = c.ind_refused && c.ind_active_paid && c.ind_ac_ok ? 4 : 0;
+		} else if(c.ind_wait > 60) {
+			c.ind_phase = 0;
 		}
 		break;
 	}
@@ -1561,6 +1717,9 @@ int main(int argc, char **argv) {
 		}
 		cfg.m_local_admin = opts.hosted;
 		cfg.m_turn_based = opts.turn_based;
+		if(opts.turn_time > 0) {
+			cfg.m_options.turn_time_limit = opts.turn_time;
+		}
 		cfg.m_password = opts.password;
 
 		printf("Starting self-hosted StressServer on %s (map: %s, max_players: %d)\n",
@@ -1644,6 +1803,7 @@ int main(int argc, char **argv) {
 			if(opts.squads)
 				if(auto *dms = dynamic_cast<DeathMatchServer *>(server_world->gameMode())) {
 					checkServer(*dms, *server_world, checks);
+					observeTurnGroups(*dms, *server_world, checks); // mp30
 					// Whether the bots' random fire kills anyone is chaotic, so with --respawn
 					// --verify a death is forced half way when none happened yet: one PC of a
 					// squad that has another living member gets a lethal hit through the
@@ -1766,6 +1926,11 @@ int main(int argc, char **argv) {
 									   server_world->gameMode()))
 									driveOverwatchMp(*dms, *server_world, *dmc, *slot.world, *cur,
 													 checks);
+							if(opts.turn_based == 1 && i == 0 && cur && server_world && tick >= 240)
+								if(auto *dms = dynamic_cast<DeathMatchServer *>(
+									   server_world->gameMode()))
+									driveIndividualMp(*dms, *server_world, *dmc, *slot.world, *cur,
+													  checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -2145,6 +2310,16 @@ int main(int argc, char **argv) {
 								 !checks.ow_disarmed))
 			check_failures.push_back("MP turn-based overwatch (AP test, arm, free shot, disarm) "
 									 "did not work");
+		// mp30: MP Individual turn-based mode
+		if(opts.turn_based == 1 && opts.squads &&
+		   (checks.ind_not_single || checks.ind_unsorted || checks.ind_bad_order ||
+			checks.ind_bad_active || checks.ind_own_turn_bad || checks.ind_refill_bad ||
+			checks.ind_bad_key || checks.ind_passes < 4 || checks.ind_rounds < 1 ||
+			checks.ind_refill_checks == 0 || !checks.ind_refused || !checks.ind_active_paid ||
+			!checks.ind_ended || !checks.ind_ac_ok || !checks.ind_client_seen ||
+			!checks.ind_client_own_ok || (opts.turn_time > 0 && checks.ind_timer_passes == 0)))
+			check_failures.push_back("MP Individual turn-based mode (group order, active unit, "
+									 "End Turn, AP refill) did not work");
 		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
 			check_failures.push_back("a Say: did not reach the other players' views");
 		if(opts.hosted) {
@@ -2261,6 +2436,16 @@ int main(int argc, char **argv) {
 				   (int)checks.ow_tb_move_paid, (int)checks.ow_refused, (int)checks.ow_armed,
 				   (int)checks.ow_client_armed, (int)checks.ow_fired, (int)checks.ow_free,
 				   (int)checks.ow_disarmed, checks.ow_tries);
+		if(opts.turn_based == 1)
+			printf("Individual TB:      passes=%d rounds=%d timer=%d not_single=%d unsorted=%d "
+				   "bad_order=%d bad_active=%d own_bad=%d refill=%d/%d bad_key=%d refused=%d "
+				   "paid=%d ended=%d ac=%d client=%d client_own=%d tries=%d\n",
+				   checks.ind_passes, checks.ind_rounds, checks.ind_timer_passes,
+				   checks.ind_not_single, checks.ind_unsorted, checks.ind_bad_order,
+				   checks.ind_bad_active, checks.ind_own_turn_bad, checks.ind_refill_bad,
+				   checks.ind_refill_checks, checks.ind_bad_key, (int)checks.ind_refused,
+				   (int)checks.ind_active_paid, (int)checks.ind_ended, (int)checks.ind_ac_ok,
+				   (int)checks.ind_client_seen, (int)checks.ind_client_own_ok, checks.ind_tries);
 		if(opts.chems)
 			printf("Armour mid-walk:    on=%d off=%d client=%d failures=%d tries=%d hit=%d\n",
 				   (int)checks.armour_on_walk, (int)checks.armour_off_walk,

@@ -343,11 +343,15 @@ string HostSetupDialog::optionValue(int row, const net::ServerConfig &m_config) 
 	case row_map:
 		return {}; // drawn as the mission block below the row
 	case row_turn_based:
-		// mp29: FreeFT's MP turn-based game is retail's Squad mode (world+0x427 = 2: each player's
-		// squad moves at once, 0x509480); retail's Individual mode (one unit at a time) is not
-		// implemented, so the row names what the game does
-		return m_config.m_turn_based ? text("optionsGame_turnBased_team", "Squad") :
-									   text("optionsGame_turnBased_off", "Off (CTB)");
+	{
+		// mp30: game.turnBasedMulti 0 / 1 / 2 with retail's labels (the game summary 0x485f20:
+		// optionsGame_turnBased_off / _on / _team)
+		static const char *keys[] = {"optionsGame_turnBased_off", "optionsGame_turnBased_on",
+									 "optionsGame_turnBased_team"};
+		static const char *names[] = {"Off (CTB)", "Individual", "Squad"};
+		int i = clamp(m_config.m_turn_based, 0, 2);
+		return text(keys[i], names[i]);
+	}
 	case row_los: {
 		static const char *keys[] = {"optionsNet_LOS_squad", "optionsNet_LOS_team",
 									 "optionsNet_LOS_all"};
@@ -445,7 +449,7 @@ void HostSetupDialog::cycle(int row, int dir) {
 		m_config.m_squad_size = wrap(m_config.m_squad_size + dir, 1, 6);
 		break;
 	case row_turn_based:
-		m_config.m_turn_based = !m_config.m_turn_based;
+		m_config.m_turn_based = wrap(m_config.m_turn_based + dir, 0, 2);
 		break;
 	case row_los:
 		opt.line_of_sight = wrap(opt.line_of_sight + dir, 0, 2);

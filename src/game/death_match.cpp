@@ -48,6 +48,7 @@ namespace {
 	constexpr int kClientMsgUseBackpackItem = 13; // inventory USE {user, index, proto id}
 	constexpr int kClientMsgSentry = 14;	// mp29: commands 0x0e / 0x0f {unit, mode, threshold}
 	constexpr int kClientMsgOverwatch = 15; // mp29: command 0x20 {unit}
+	constexpr int kClientMsgEndUnitTurn = 16; // mp30: command 0x0d {unit}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
@@ -239,12 +240,12 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 }
 
 DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size, double time_limit,
-								   int score_limit, bool friendly_fire, bool turn_based,
+								   int score_limit, bool friendly_fire, int turn_based,
 								   int point_budget)
 	: GameModeServer(world), m_mode_name(std::move(mode)), m_squad_size(clamp(squad_size, 1, 6)),
 	  m_match_time_limit(max(0.0, time_limit)), // 0 = until all enemy squads are defeated
-	  m_score_limit(max(0, score_limit)), m_friendly_fire(friendly_fire), m_turn_based(turn_based),
-	  m_point_budget(clamp(point_budget, 500, 100000)) {
+	  m_score_limit(max(0, score_limit)), m_friendly_fire(friendly_fire), m_turn_based(turn_based != 0),
+	  m_tb_mode(turn_based == 1 ? 1 : turn_based != 0 ? 2 : 0), m_point_budget(clamp(point_budget, 500, 100000)) {
 	if(m_mode_name != "deathmatch" && m_mode_name != "team_deathmatch" &&
 	   m_mode_name != "skirmish" && m_mode_name != "ctf" && m_mode_name != "assault" &&
 	   m_mode_name != "scavenger")
@@ -453,6 +454,9 @@ float DeathMatchServer::clientTurnAp(int client_id) const {
 	// mp29: the squad's AP left (each soldier has its own, actor +0x289)
 	if(!m_turn_based || client_id < 0)
 		return 0.0f;
+	// mp30: Individual mode: the active unit's AP (the selected unit's, 0x509bd0)
+	if(m_tb_mode == 1 && client_id == m_active_turn_client)
+		return m_active_turn_unit ? unitAP(m_active_turn_unit) : 0.0f;
 	float sum = 0.0f;
 	if(auto cit = m_clients.find(client_id); cit != m_clients.end())
 		for(const auto &pc : cit->second.pcs)
@@ -1055,6 +1059,9 @@ void DeathMatchServer::resetMatch() {
 	m_assault_capture_progress.clear();
 	m_rematch_timer = 0.0;
 	m_active_turn_client = -1;
+	m_active_turn_unit = EntityRef();
+	m_tb_groups.clear();
+	m_tb_group_idx = -1;
 	m_turn_timer = turnTimeLimit();
 	m_ctb_ap.clear();
 	m_sentry.clear();
@@ -1229,6 +1236,8 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	temp.pack(m_hosted, m_lobby);
 	temp.pack(m_clock.clock_ms);
 	temp.pack(m_gate.released, m_gate.started); // mp14: 0xcc / 0xce
+	temp.pack(m_tb_mode);						 // mp30: Individual / Squad
+	m_active_turn_unit.save(temp);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -1262,67 +1271,168 @@ bool DeathMatchServer::hasLivingPC(int client_id) const {
 	return false;
 }
 
-void DeathMatchServer::advanceTurn() {
-	if(m_active_turn_client >= 0) {
-		if(auto cit = m_clients.find(m_active_turn_client); cit != m_clients.end()) {
-			for(const auto &pc : cit->second.pcs) {
-				if(Actor *actor = m_world.refEntity<Actor>(pc.entityRef())) {
-					if(!actor->isDead() && !actor->isDying())
-						actor->setOrder(POrder(new IdleOrder()), true);
-				}
-			}
+// --- mp30: retail turn groups (Individual and Squad turn-based multiplayer) ------------------
+// 0x506b30 starts TB: world+0x427 = 1 when game.turnBasedMulti (world+0x791) is 1 (Individual),
+// else 2 (Squad). It walks the squads (world+0x733, squad order) and builds one group (0x18
+// bytes: units vector, key +0x10, start time +0x14) per squad in Squad mode (0x509480) or one
+// per unit in Individual mode (0x509700). 0x510a90 sorts them by the key, highest first (a
+// stable insertion sort below 17 groups; 0x5106a0 introsort above). The key (0x50b160) is the
+// mean over the group's units of current PE (stats block 0x57c +0xd) x AP / max AP (0x5a4).
+// 0x509bd0 starts a group: per unit overwatch off (0x808), leftover-AP AC cleared (0x810),
+// turn left (+0xfe7 = 1, 0x800), and the selection restored (+0xb2 0x40 from +0x167; with no
+// unit selected the first one is), the timer starts (+0x14 = now), the squad's held kill XP
+// is paid (0x4e0640) and the owner hears yourTurn.wav (HUD 0x54). AP are not refilled there:
+// when the last group is done (0x5072c0 / 0x507610) every unit gets its AP back (0x50ae90 ->
+// 0x5a8(1)), the keys are taken again and the groups re-sorted (0x510310, same order rule),
+// and the first group starts. Every group change adds 7 s / groups to the clock.
+
+bool DeathMatchServer::unitLiving(EntityRef ref) const {
+	const Actor *a = m_world.refEntity<Actor>(ref);
+	return a && !a->isDead() && !a->isDying();
+}
+
+float DeathMatchServer::turnGroupKey(const TurnGroup &group) const {
+	float sum = 0.0f;
+	int count = 0;
+	for(EntityRef ref : group.units) {
+		const Actor *a = m_world.refEntity<Actor>(ref);
+		if(!a)
+			continue;
+		const SoldierRPG *sheet = a->combatSheet();
+		int pe = sheet ? sheet->per : 5;
+		sum += retailTurnGroupUnitKey(pe, unitAP(ref), ctbMaxAP(*a));
+		count++;
+	}
+	return count ? sum / float(count) : 0.0f;
+}
+
+bool DeathMatchServer::turnGroupHasTurn(const TurnGroup &group) const {
+	// 0x50abd0: a unit of the group the player controls (0x480) with its turn left (0x804)
+	for(EntityRef ref : group.units) {
+		if(!unitLiving(ref) || findPC(ref).client_id != group.client_id)
+			continue;
+		auto it = m_sentry.find(ref);
+		if(it == m_sentry.end() || !it->second.turn_done)
+			return true;
+	}
+	return false;
+}
+
+void DeathMatchServer::rebuildTurnGroups() {
+	// Squads in order (FreeFT: client id order, each squad's soldiers in its order). The
+	// previous order is kept for the re-sort (0x510310 sorts the last round's vector); soldiers
+	// and squads who joined since come last, the dead are dropped.
+	auto eligible = [&](int cid) {
+		auto ci = m_client_infos.find(cid);
+		return (ci == m_client_infos.end() || !ci->second.is_spectator) && hasLivingPC(cid);
+	};
+	vector<TurnGroup> groups;
+	std::set<EntityRef> seen_units;
+	std::set<int> seen_clients;
+	for(auto &g : m_tb_groups) {
+		if(!eligible(g.client_id))
+			continue;
+		if(m_tb_mode == 1) {
+			if(g.units.empty() || !unitLiving(g.units[0]) || findPC(g.units[0]).client_id != g.client_id)
+				continue;
+			seen_units.insert(g.units[0]);
+			groups.push_back(g);
+		} else if(seen_clients.insert(g.client_id).second) {
+			groups.push_back(g);
 		}
 	}
-
-	vector<int> candidates;
 	for(const auto &cit : m_clients) {
 		int cid = cit.first;
-		if(hasLivingPC(cid))
-			candidates.push_back(cid);
-	}
-	if(candidates.empty()) {
-		for(const auto &cit : m_clients) {
-			int cid = cit.first;
-			auto ci = m_client_infos.find(cid);
-			if(ci == m_client_infos.end() || !ci->second.is_spectator)
-				candidates.push_back(cid);
+		if(!eligible(cid))
+			continue;
+		if(m_tb_mode == 1) {
+			for(const auto &pc : cit.second.pcs)
+				if(unitLiving(pc.entityRef()) && !seen_units.count(pc.entityRef()))
+					groups.push_back(TurnGroup{cid, {pc.entityRef()}, 0.0f});
+		} else if(!seen_clients.count(cid)) {
+			groups.push_back(TurnGroup{cid, {}, 0.0f});
 		}
 	}
-	if(candidates.empty()) {
-		m_active_turn_client = -1;
-		m_turn_timer = turnTimeLimit();
-		return;
+	for(auto &g : groups) {
+		if(m_tb_mode != 1) { // 0x509480: the squad's units
+			g.units.clear();
+			if(auto cit = m_clients.find(g.client_id); cit != m_clients.end())
+				for(const auto &pc : cit->second.pcs)
+					if(unitLiving(pc.entityRef()))
+						g.units.push_back(pc.entityRef());
+		}
+		g.key = turnGroupKey(g);
 	}
+	vector<float> keys;
+	for(auto &g : groups)
+		keys.push_back(g.key);
+	std::vector<int> order = retailTurnGroupOrder(keys.data(), (int)keys.size());
+	m_tb_groups.clear();
+	for(int i : order)
+		m_tb_groups.push_back(std::move(groups[i]));
+}
 
-	int next_client = candidates[0];
-	for(int cid : candidates) {
-		if(cid > m_active_turn_client) {
-			next_client = cid;
+void DeathMatchServer::startTurnGroup(int idx) {
+	m_tb_group_idx = idx;
+	const TurnGroup &g = m_tb_groups[idx];
+	m_active_turn_client = g.client_id;
+	m_active_turn_unit = m_tb_mode == 1 && !g.units.empty() ? g.units[0] : EntityRef();
+	m_turn_timer = turnTimeLimit();
+	for(EntityRef ref : g.units) {
+		auto &sentry = m_sentry[ref];
+		sentry.armed = false;	   // 0x808(0)
+		sentry.turn_done = false; // 0x800(1)
+		if(Actor *a = m_world.refEntity<Actor>(ref))
+			a->setBonusAC(0); // 0x810: +0x95d = 0
+	}
+	// 0x509bd0 -> 0x50a10d: in MP the group's squad gets its held kill XP
+	flushKillXPPool(m_active_turn_client);
+}
+
+void DeathMatchServer::passTurnGroups() {
+	// 0x5072c0 / 0x507610: the next group with a unit that has its turn; past the last one
+	// every unit gets its AP back (0x50ae90 -> 0x5a8(1)), the groups are re-keyed and re-sorted
+	// (0x510310) and the first starts
+	bool started = false;
+	while(m_tb_group_idx + 1 < (int)m_tb_groups.size()) {
+		startTurnGroup(m_tb_group_idx + 1);
+		if(turnGroupHasTurn(m_tb_groups[m_tb_group_idx])) {
+			started = true;
 			break;
 		}
 	}
-	m_active_turn_client = next_client;
-	m_turn_timer = turnTimeLimit();
-	// 0x5074ee / 0x507820: the clock gets 7 s / groups on every turn pass
-	m_clock.turnPass((int)candidates.size());
+	if(!started) {
+		for(const auto &g : m_tb_groups)
+			for(EntityRef ref : g.units)
+				if(const Actor *a = m_world.refEntity<Actor>(ref); a && !a->isDead())
+					unitAPSlot(*a) = ctbMaxAP(*a);
+		// FreeFT squads who joined or respawned since get their full AP at the round's end too
+		for(const auto &cit : m_clients)
+			for(const auto &pc : cit.second.pcs)
+				if(const Actor *a = m_world.refEntity<Actor>(pc.entityRef()); a && !a->isDead())
+					unitAPSlot(*a) = ctbMaxAP(*a);
+		rebuildTurnGroups();
+		if(m_tb_groups.empty()) {
+			m_tb_group_idx = -1;
+			m_active_turn_client = -1;
+			m_active_turn_unit = EntityRef();
+			m_turn_timer = turnTimeLimit();
+			return;
+		}
+		startTurnGroup(0);
+	}
+	// 0x5074ee / 0x507820: the clock gets 7 s / groups on every group change
+	m_clock.turnPass((int)m_tb_groups.size());
 	m_world.setRetailClock(m_clock.clock_ms);
-	// mp29: 0x509bd0, the squad's turn starts: every soldier gets its own full AP (retail TB uses
-	// the characters' real AP, game.turnBasedMulti), its turn bit back (+0xb2 0x40) and
-	// overwatch disarmed (0x808(0))
-	if(auto cit = m_clients.find(m_active_turn_client); cit != m_clients.end())
-		for(const auto &pc : cit->second.pcs)
-			if(const Actor *a = m_world.refEntity<Actor>(pc.entityRef()); a && !a->isDead()) {
-				unitAPSlot(*a) = ctbMaxAP(*a);
-				auto &sentry = m_sentry[pc.entityRef()];
-				sentry.armed = false;
-				sentry.turn_done = false;
-			}
-	// 0x509bd0 -> 0x50a10d: in MP the squad gets its held kill XP when its turn starts
-	flushKillXPPool(m_active_turn_client);
 
 	const GameClient *c = client(m_active_turn_client);
 	string nick =
 		(c && !c->nick_name.empty()) ? c->nick_name : format("Player%", m_active_turn_client);
+	if(m_tb_mode == 1 && m_active_turn_unit) {
+		PCIndex idx = findPC(m_active_turn_unit);
+		if(const PlayableCharacter *p = isValidIndex(idx) ? pc(idx) : nullptr)
+			nick = format("%'s %", nick, p->character().name());
+	}
 	string line =
 		turnTimeLimit() > 0.0 ?
 			format("[TURN] %'s turn (%s) - type /endturn to finish.", nick, (int)turnTimeLimit()) :
@@ -1330,6 +1440,38 @@ void DeathMatchServer::advanceTurn() {
 	pushChatLine(m_chat_log, line);
 	broadcastChatLine(line);
 	replicateMatchState(-1);
+}
+
+void DeathMatchServer::advanceTurn() {
+	if(!m_turn_based)
+		return;
+	if(m_tb_group_idx < 0 || m_tb_group_idx >= (int)m_tb_groups.size()) {
+		// 0x506b30: TB starts; the groups are built from full AP (the units start the game
+		// with them) and the first group starts
+		rebuildTurnGroups();
+		m_tb_group_idx = -1;
+		if(m_tb_groups.empty()) {
+			m_active_turn_client = -1;
+			m_active_turn_unit = EntityRef();
+			m_turn_timer = turnTimeLimit();
+			return;
+		}
+		passTurnGroups();
+		return;
+	}
+	// 0x507610 -> 0x50a9f0(0): every unit of the group: its orders dropped (0x660 / 0x290), its
+	// turn over (0x800(0)) and its leftover AP as AC (0x814: +0x95d = AP, truncated)
+	for(EntityRef ref : m_tb_groups[m_tb_group_idx].units) {
+		Actor *actor = m_world.refEntity<Actor>(ref);
+		if(!actor || actor->isDead() || actor->isDying())
+			continue;
+		actor->setOrder(POrder(new IdleOrder()), true);
+		auto &sentry = m_sentry[ref];
+		if(!sentry.turn_done)
+			actor->setBonusAC(retailLeftoverApAC(unitAP(ref)));
+		sentry.turn_done = true;
+	}
+	passTurnGroups();
 }
 
 void DeathMatchServer::broadcastChatLine(const string &line) {
@@ -2395,8 +2537,24 @@ void DeathMatchServer::tick(double time_diff) {
 			advanceTurn();
 		} else if(turnTimeLimit() > 0.0) {
 			m_turn_timer -= time_diff;
-			if(m_turn_timer <= 0.0)
+			if(m_turn_timer <= 0.0) {
+				// 0x5079c0: the group's time (net.turnTimeLimit from its start, +0x14) is up:
+				// log_outOfTime for every unit with its turn left (0x50b260), then 0x507610
+				if(m_tb_group_idx >= 0 && m_tb_group_idx < (int)m_tb_groups.size())
+					for(EntityRef ref : m_tb_groups[m_tb_group_idx].units) {
+						auto sit = m_sentry.find(ref);
+						if(!unitLiving(ref) || (sit != m_sentry.end() && sit->second.turn_done))
+							continue;
+						PCIndex idx = findPC(ref);
+						if(const PlayableCharacter *p = isValidIndex(idx) ? pc(idx) : nullptr) {
+							string line = locale::get("log_outOfTime", "<user> run out of time.");
+							if(auto pos = line.find("<user>"); pos != string::npos)
+								line.replace(pos, 6, p->character().name());
+							sendSystemMessage(idx.client_id, line);
+						}
+					}
 				advanceTurn();
+			}
 		}
 	}
 
@@ -2862,6 +3020,12 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				EntityRef unit;
 				unit.load(sr);
 				string msg = mpOverwatch(source_id, unit);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgEndUnitTurn && !sr.atEnd()) {
+				EntityRef unit;
+				unit.load(sr);
+				string msg = mpEndUnitTurn(source_id, unit);
 				if(!msg.empty())
 					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgLevelUp && !sr.atEnd()) {
@@ -3403,6 +3567,10 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					sr.unpack(m_gate.released, m_gate.started);
 					if(!m_gate.started)
 						m_connect_closed = false; // a new held game: CONNECTING again
+				}
+				if(!sr.atEnd()) {
+					sr.unpack(m_tb_mode);
+					m_active_turn_unit.load(sr);
 				}
 				s_dm_client_join_state[this].has_match_state = true;
 			}
@@ -4144,22 +4312,27 @@ const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 		}
 		if(m_turn_based && m_active_turn_client >= 0) {
 			int secs = (int)std::ceil(max(0.0, m_turn_timer));
-			if(m_options.turn_time_limit <= 0) {
-				if(m_active_turn_client == m_current_id)
-					return UserMessage{format("YOUR TURN (% AP) - /endturn", (int)m_active_turn_ap)};
-				const GameClient *c = client(m_active_turn_client);
-				return UserMessage{format("Waiting for %'s turn",
-										  (c && !c->nick_name.empty()) ?
-											  c->nick_name :
-											  format("Player%", m_active_turn_client))};
+			bool limit = m_options.turn_time_limit > 0;
+			// mp30: Individual mode names the unit whose turn it is
+			string unit_name;
+			if(m_tb_mode == 1 && m_active_turn_unit) {
+				PCIndex idx = findPC(m_active_turn_unit);
+				if(const PlayableCharacter *p = isValidIndex(idx) ? pc(idx) : nullptr)
+					unit_name = p->character().name();
 			}
-			if(m_active_turn_client == m_current_id)
-				return UserMessage{
-					format("YOUR TURN (%s, % AP) - /endturn", secs, (int)m_active_turn_ap)};
+			if(m_active_turn_client == m_current_id) {
+				string who = unit_name.empty() ? string("YOUR TURN") : format("YOUR TURN: %", unit_name);
+				return limit ? UserMessage{format("% (%s, % AP) - /endturn", who, secs,
+												  (int)m_active_turn_ap)} :
+							   UserMessage{format("% (% AP) - /endturn", who, (int)m_active_turn_ap)};
+			}
 			const GameClient *c = client(m_active_turn_client);
 			string nick = (c && !c->nick_name.empty()) ? c->nick_name :
 														 format("Player%", m_active_turn_client);
-			return UserMessage{format("Waiting for %'s turn (%s)", nick, secs)};
+			if(!unit_name.empty())
+				nick = format("%'s %", nick, unit_name);
+			return limit ? UserMessage{format("Waiting for %'s turn (%s)", nick, secs)} :
+						   UserMessage{format("Waiting for %'s turn", nick)};
 		}
 	} else if(type == UserMessageType::log) {
 	}
@@ -4347,8 +4520,26 @@ bool DeathMatchServer::unitOwnTurn(EntityRef unit) const {
 	PCIndex idx = findPC(unit);
 	if(idx.client_id < 0 || idx.client_id != m_active_turn_client)
 		return false;
+	// mp30: only the current group's units (Individual: the one unit) have the turn
+	if(m_tb_group_idx < 0 || m_tb_group_idx >= (int)m_tb_groups.size())
+		return false;
+	const auto &units = m_tb_groups[m_tb_group_idx].units;
+	if(std::find(units.begin(), units.end(), unit) == units.end())
+		return false;
 	auto it = m_sentry.find(unit);
 	return it == m_sentry.end() || (!it->second.turn_done && !it->second.armed);
+}
+
+string DeathMatchServer::mpEndUnitTurn(int client_id, EntityRef unit) {
+	Actor *actor = m_world.refEntity<Actor>(unit);
+	if(!actor || actor->isDead() || actor->isDying() || findPC(unit).client_id != client_id)
+		return "";
+	// dispatcher 0x576319: only on the unit's own turn (vfunc 0x7fc); 0x814 then 0x5072c0
+	if(!m_turn_based || !unitOwnTurn(unit))
+		return "";
+	actor->setBonusAC(retailLeftoverApAC(unitAP(unit)));
+	endUnitTurn(unit);
+	return "";
 }
 
 string DeathMatchServer::setMpSentry(int client_id, EntityRef unit, int mode, int threshold) {
@@ -4382,6 +4573,8 @@ string DeathMatchServer::mpOverwatch(int client_id, EntityRef unit) {
 	st.armed = true;
 	st.next_think = st.next_search = 0.0;
 	sendSentryState(client_id, false);
+	// mp30: 0x5072c0 -> 0x50a1a0(unit, 0) runs 0x814 too: the armed unit's AP become its AC
+	actor->setBonusAC(retailLeftoverApAC(unitAP(unit)));
 	endUnitTurn(unit);
 	return locale::get("log_overwatchEnabled", "Overwatch mode enabled.");
 }
@@ -4389,19 +4582,18 @@ string DeathMatchServer::mpOverwatch(int client_id, EntityRef unit) {
 void DeathMatchServer::endUnitTurn(EntityRef unit) {
 	if(!m_turn_based)
 		return;
-	m_sentry[unit].turn_done = true;
-	PCIndex idx = findPC(unit);
-	if(idx.client_id < 0 || idx.client_id != m_active_turn_client)
+	// 0x5072c0 -> 0x50a1a0: only a unit of the current group; its turn is over (0x800(0))
+	if(m_tb_group_idx < 0 || m_tb_group_idx >= (int)m_tb_groups.size())
 		return;
-	// 0x5072c0: the next side's turn starts when no unit of this one has its turn left (FreeFT
-	// MP turn-based games are squad turns: a player's squad is one side)
-	if(auto cit = m_clients.find(idx.client_id); cit != m_clients.end())
-		for(const auto &pc : cit->second.pcs) {
-			const Actor *a = m_world.refEntity<Actor>(pc.entityRef());
-			if(a && !a->isDead() && !a->isDying() && unitOwnTurn(pc.entityRef()))
-				return;
-		}
-	advanceTurn();
+	const auto &units = m_tb_groups[m_tb_group_idx].units;
+	if(std::find(units.begin(), units.end(), unit) == units.end())
+		return;
+	m_sentry[unit].turn_done = true;
+	// 0x50abd0: the next group's turn starts when no unit of this one has its turn left
+	if(!turnGroupHasTurn(m_tb_groups[m_tb_group_idx]))
+		passTurnGroups();
+	else
+		replicateMatchState(-1);
 }
 
 void DeathMatchServer::onUnitHit(EntityRef victim, EntityRef source) {
@@ -4722,6 +4914,14 @@ void DeathMatchClient::sendSentry(EntityRef unit, int mode, int threshold_level)
 		view.threshold = clamp(threshold_level, 0, sentry_threshold_count - 1);
 }
 
+void DeathMatchClient::sendEndUnitTurn(EntityRef unit) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgEndUnitTurn);
+	unit.save(temp);
+	m_world.sendMessage(temp.data());
+}
+
 void DeathMatchClient::sendOverwatch(EntityRef unit) {
 	auto temp = memorySaver();
 	temp << MessageId::update_client_info;
@@ -4738,6 +4938,9 @@ DeathMatch::SentryView DeathMatchClient::sentryView(EntityRef unit) const {
 bool DeathMatchClient::unitOwnTurn(EntityRef unit) const {
 	if(!m_turn_based)
 		return true;
+	// mp30: Individual mode: only the active unit
+	if(m_tb_mode == 1 && unit != m_active_turn_unit)
+		return false;
 	return m_active_turn_client == m_current_id && !sentryView(unit).armed;
 }
 

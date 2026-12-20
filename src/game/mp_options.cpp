@@ -608,6 +608,7 @@ void MpGameSetup::sanitize() {
 	time_limit = clamp(time_limit, 0.0f, 7200.0f);
 	score_limit = clamp(score_limit, 0, 1000);
 	point_budget = clamp(point_budget, 500, 100000);
+	turn_based = clamp(turn_based, 0, 2);
 	options.ap_regen = clamp(options.ap_regen, 25, 200);
 	options.num_games = clamp(options.num_games, 1, 100);
 	options.friendly_fire = clamp(options.friendly_fire, 0, 100);

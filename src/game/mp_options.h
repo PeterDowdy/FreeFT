@@ -143,7 +143,7 @@ struct MpGameSetup {
 	int squad_size = 6;
 	float time_limit = 900.0f;
 	int score_limit = 3;
-	bool turn_based = false;
+	int turn_based = 0; // mp30: game.turnBasedMulti 0 Off, 1 Individual, 2 Squad
 	int point_budget = 10000;
 	MpServerOptions options;
 

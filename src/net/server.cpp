@@ -95,7 +95,9 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("score_limit"))
 		m_score_limit = clamp(fromString<int>(attrib), 0, 1000);
 	if(auto attrib = node.tryAttrib("turn_based"))
-		m_turn_based = fromString<bool>(attrib);
+		// mp30: 0 / 1 / 2 (game.turnBasedMulti); "true" / "false" from older configs = 2 / 0
+		m_turn_based = string(attrib) == "true" ? 2 :
+					   string(attrib) == "false" ? 0 : clamp(fromString<int>(attrib), 0, 2);
 	if(auto attrib = node.tryAttrib("point_budget"))
 		m_point_budget = clamp(fromString<int>(attrib), 500, 100000);
 	if(auto attrib = node.tryAttrib("local_admin"))
@@ -176,7 +178,8 @@ Server::Server(const ServerConfig &config)
 	printf("Creating server: %s (map: %s, mode: %s, squad: %d, turn_based: %s, budget: %d)\n",
 		   m_config.m_server_name.c_str(), m_config.m_map_name.c_str(),
 		   m_config.resolvedGameMode().c_str(), m_config.m_squad_size,
-		   m_config.m_turn_based ? "on" : "off", m_config.m_point_budget);
+		   m_config.m_turn_based == 1 ? "individual" : m_config.m_turn_based ? "squad" : "off",
+		   m_config.m_point_budget);
 }
 
 Server::~Server() {
