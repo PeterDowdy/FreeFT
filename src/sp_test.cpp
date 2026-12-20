@@ -786,6 +786,11 @@ static int testBugfixBfwItemsCampaign(World &world, SinglePlayerMode &sp, Actor 
 	sp.triggerVM().runAction(death, world, sp);
 	check(sp.triggerVM().failureTextKey() == "M01_FAILUREA",
 		  "mission01 death text uses M01_FAILUREA (bug M2 fixed)");
+	// M5: mission05's Set Death Text M01_FAILUREA4 shows M05_FAILUREA4
+	death.p1 = "M01_FAILUREA4";
+	sp.triggerVM().runAction(death, world, sp);
+	check(sp.triggerVM().failureTextKey() == "M05_FAILUREA4",
+		  "mission05 death text uses M05_FAILUREA4 (bug M5 fixed)");
 	death.p1 = old_key;
 	sp.triggerVM().runAction(death, world, sp);
 	return failures;

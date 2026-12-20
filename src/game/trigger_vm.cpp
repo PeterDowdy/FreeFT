@@ -3162,9 +3162,17 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		// 0x680870: replaces the text the leader-death failure shows (global 0x8bdc58).
 		// Retail bug M2: mission01 sets M01_FAILUREA1, which is not in the locale, so the
 		// Failure window was empty; fixed: it uses M01_FAILUREA, mission01's only leader-death
-		// line (MIS_01_Speech.txt "FAILURE NOTICES")
-		if(!op.p1.empty())
-			m_failure_key = op.p1 == "M01_FAILUREA1" ? string("M01_FAILUREA") : op.p1;
+		// line (MIS_01_Speech.txt "FAILURE NOTICES").
+		// Retail bug M5: mission05 sets M01_FAILUREA4, which no locale has (a mission01 prefix
+		// on mission05's line); fixed: it uses M05_FAILUREA4, mission05's only leader-death line
+		// (MIS_05_Speech.txt "NOTICES")
+		if(!op.p1.empty()) {
+			m_failure_key = op.p1;
+			if(op.p1 == "M01_FAILUREA1")
+				m_failure_key = "M01_FAILUREA";
+			else if(op.p1 == "M01_FAILUREA4")
+				m_failure_key = "M05_FAILUREA4";
+		}
 		return;
 	}
 

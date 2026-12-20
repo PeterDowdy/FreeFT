@@ -99,6 +99,7 @@ Each row: the retail bug, what this line does instead, and the test that checks 
 | M2 | Mission 1 sets its death text to M01_FAILUREA1, which is not in the locale: the Failure window was empty. | Set Death Text maps M01_FAILUREA1 to M01_FAILUREA, mission01's only leader-death line (MIS_01_Speech.txt, "FAILURE NOTICES"); no new text. | `freeft_sp_test --items mission01.xml` ("mission01 death text uses M01_FAILUREA") |
 | M3 | Not fixed: see "Not fixed". | | |
 | M4 | Not fixed: see "Not fixed". | | |
+| M5 | Mission 5 sets its death text to M01_FAILUREA4, which no locale has (mission05's line is M05_FAILUREA4): the Failure window was empty. Found during the fix pass. | Set Death Text maps M01_FAILUREA4 to M05_FAILUREA4, mission05's only leader-death line (MIS_05_Speech.txt, "NOTICES"); no new text. | `freeft_sp_test --items mission01.xml` ("mission05 death text uses M05_FAILUREA4") |
 
 ## World map, random encounters
 
