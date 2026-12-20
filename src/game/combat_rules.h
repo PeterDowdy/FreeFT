@@ -480,7 +480,8 @@ enum class AIAttackMove { fire, approach, retreat, flank, back_off, advance_cove
 // cleared by moves); roll in [0, 1).
 //   back-off = reposition && range > 5 && (Hold: dist < 5, Retreat: dist < 10)
 //   mode = fire if in range, chance > 29, line of fire and no back-off; else
-//          range >= 5 ? (back-off ? back_off : Retreat without line ? retreat : fire) : approach
+//          range >= 5 ? (back-off ? back_off : Retreat without line ? retreat : a flag other
+//          than AP set ? approach : fire) : approach (retail bug A13 fixed, aiAttackMoveFlags)
 //   out of range and no line: advance_cover. Then by Tactic:
 //   Advance: out of range or (reposition and roll < 0.8): advance_cover; Advance / Hold: no line
 //   -> approach, else mode; Flank: no line -> approach, reposition and roll < 0.8 -> flank_cover,
@@ -589,6 +590,11 @@ int aiNextWaypoint(const int *next_list, int count, float roll);
 constexpr float ai_formation_back_tiles = 1.5f;
 // Waypoint Open / Close Door: 0x5251c0 queries a sphere of 3 tiles around the unit (0x80a6ec)
 constexpr float ai_waypoint_door_radius_tiles = 3.0f;
+// Retail bug A22 fix: a door the waypoint Action can use: Open Door a closed, unlocked one,
+// Close Door an open one (retail took the first door found, whatever its state)
+inline bool aiWaypointDoorUsable(bool close_action, bool opened, bool locked) {
+	return close_action ? opened : !opened && !locked;
+}
 inline float aiFormationSide(int slot) {
 	if(slot <= 0)
 		return 0.0f;
@@ -614,8 +620,13 @@ constexpr double ai_weapon_eval_seconds = 2.0;
 // 0x5581a0): an empty Hand1 is the natural punch (+0xf9e), an empty Hand2 the natural kick
 // (+0xfa6, e.g. the deathclaw gore); the step is skipped only when that handle is empty (no
 // natural weapon: FreeFT's units without a kick proto).
-inline bool aiOtherHandHasAttackItem(bool other_holds_item, int other_hand, bool has_kick) {
-	return other_holds_item || other_hand == 0 || has_kick;
+// Retail bug A17: so a unit holding a melee weapon swapped to the empty other hand's kick with
+// 30 % per evaluation, and back; fixed: an empty other hand's natural attack is a candidate
+// only when the active hand holds no weapon (natural against natural, e.g. the deathclaw's
+// claw and gore); a unit holding a weapon keeps it.
+inline bool aiOtherHandHasAttackItem(bool other_holds_item, int other_hand, bool has_kick,
+									 bool active_holds_weapon = false) {
+	return other_holds_item || (!active_holds_weapon && (other_hand == 0 || has_kick));
 }
 bool aiSwapsHands(bool active_usable, bool other_usable, float active_range_tiles,
 				  float other_range_tiles, float rand01);
@@ -778,6 +789,8 @@ struct RetailSentryUnit {
 	bool alive = true;		   // vfunc 0x480
 	bool visible = true;	   // 0x5e31e0: the unit sees it (0x553790)
 	bool hidden_turret = false; // PopupTurret (vfunc 0x140) not popped up (0x7d8 = +0x1e1 clear)
+	// retail bug A15 fix: the think's range / threshold gate (retailSentryShot) would pass it
+	bool ready = true;
 	float dist_sq = 0.0f, gap = 0.0f;
 };
 struct RetailSentrySearch {
@@ -791,6 +804,10 @@ struct RetailSentrySearch {
 // the attackers list (+0x1c5); (4) the nearest (centre) seen, not hidden enemy of the general
 // search (0x4e3fd0: living units of teams hostile to the unit's, alignment < 0, within 100
 // retail units); Defensive then only raises the alert and keeps no target.
+// Retail bug A15: retail took the nearest unit even when it was out of range or under the
+// accuracy threshold, so the think shot nothing while another enemy was in reach; fixed: (3)
+// and (4) take the nearest unit that passes the think's gate (`ready`), the nearest one only
+// when none does.
 RetailSentrySearch retailSentrySearch(int mode, bool armed, int commanded, bool commanded_ok,
 									  const std::vector<RetailSentryUnit> &attackers,
 									  const std::vector<RetailSentryUnit> &enemies);
@@ -809,9 +826,14 @@ float retailSentryAttackerKeepRange(float weapon_range);
 // range. Then: no flag at all and chance >= threshold -> fire (vfunc 0x4a0), else the unit
 // only turns to face the target (its turn: always in real time). `range` / `gap` in retail
 // units.
+// Retail bug A19: 0x53f480 kept the commanded target only while the unit saw it, so a commanded
+// target out of sight was never walked up to (an Off sentry then did nothing); fixed: the search
+// keeps a living commanded target seen or not, and the think walks up to it (pursue) while the
+// unit does not see it (`commanded_seen`).
 enum class RetailSentryShot { none, pursue, fire, face };
 RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_commanded,
-								  bool commanded_alive, float range, float gap);
+								  bool commanded_alive, float range, float gap,
+								  bool commanded_seen = true);
 constexpr int retail_sentry_default_threshold = 33;
 // ai17: SentryAI timers (seconds of game time). The think 0x53df00 runs when +0x171 is due:
 // it sets the next one 0.15 s ahead (0x8031c8), and 0.075 s (0x80c0a8) once a target passed
@@ -865,9 +887,10 @@ inline bool aiReactionFireArms(bool attack_ready, float ap, float max_ap) {
 // report no flag at all; then 0x522b30 picks the mode and the unit attacks (vfunc 0x4a0 =
 // 0x54a980).
 // Attack execute 0x519d50 with the flags of its attack check (0x6115f0): fire needs no flag
-// (or the AP flag 0x80, which hides the others: quirk); too close (0x400) backs off like the
-// reposition back-off; the Tactic part reads flag 0x10. aiAttackMove(in_range) is this with
-// only flag 0x10.
+// but the AP one (retail bug A13: retail's AP flag 0x80 hid the others, and a weapon reaching
+// 5+ tiles kept "fire" with a flag set; fixed: any other flag moves the unit up instead); too
+// close (0x400) backs off like the reposition back-off; the Tactic part reads flag 0x10.
+// aiAttackMove(in_range) is this with only flag 0x10.
 AIAttackMove aiAttackMoveFlags(AITactic tactic, float weapon_range, float dist, int flags,
 							   bool can_hit, int chance, bool reposition, float roll);
 // fin28: 0x54dc40, Twitch Gamer (perk 98, +0xf22): the world-RNG draw (rand15) * 3.0518e-5

@@ -4647,8 +4647,9 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			it = m_auto_attacks.erase(it);
 			continue;
 		}
-		// a melee target out of reach: the sentry walks up (0x53e58d), then attacks
-		if(sentryWalksUpTo(*actor, *target, aa.mode)) {
+		// a melee target out of reach: the sentry walks up (0x53e58d), then attacks. Retail bug
+		// A19 fixed: so does a target the unit does not see (retail never went for it)
+		if(sentryWalksUpTo(*actor, *target, aa.mode) || !actor->canSee(aa.target, false)) {
 			++it;
 			continue;
 		}
@@ -9776,7 +9777,10 @@ void SinglePlayerMode::tick(double time_diff) {
 				// 0x53f480 every 0.5 s (+0x1a9); in between the last target is kept
 				if(now >= rpg.sentry_next_search) {
 					rpg.sentry_next_search = now + retail_sentry_search_seconds;
-					bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
+					// (retail bug A19 fixed: the commanded target is kept seen or not; an overwatch think
+					// off the unit's turn does not walk, so it keeps retail's seen test)
+					bool cmd_ok =
+						cmd_alive && (!overwatch_think || actor->canSee(commanded, false));
 					std::vector<RetailSentryUnit> attackers, enemies;
 					for(auto aref : rpg.sentry_attackers)
 						if(const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(aref)) {
@@ -9784,6 +9788,7 @@ void SinglePlayerMode::tick(double time_diff) {
 							unit.id = aref.index();
 							unit.alive = !u->isDead() && !u->isDying();
 							unit.visible = unit.alive && actor->canSee(aref, false);
+							unit.ready = unit.visible && actor->retailSentryGateOpen(*u, sentryThreshold(i));
 							unit.gap = gapTo(u);
 							attackers.push_back(unit);
 						}
@@ -9811,6 +9816,8 @@ void SinglePlayerMode::tick(double time_diff) {
 						unit.id = n;
 						unit.hidden_turret = hidden;
 						unit.visible = actor->canSee(other->ref(), false);
+						unit.ready = unit.visible && !hidden &&
+									 actor->retailSentryGateOpen(*other, sentryThreshold(i));
 						float dt = d / world_units_per_retail_tile;
 						unit.dist_sq = dt * dt;
 						enemies.push_back(unit);
@@ -9891,9 +9898,11 @@ void SinglePlayerMode::tick(double time_diff) {
 					int flags = actor->retailAttackFlags(mode, *best_hostile, -1, check);
 					int chance = int(actor->estimateHitChance(w, best_hostile) * 100.0f);
 					float range_tiles = w.range(mode) / world_units_per_retail_tile;
-					auto shot = retailSentryShot(flags, chance, sentryThreshold(i),
-												 best_hostile->ref() == commanded, cmd_alive,
-												 range_tiles, gapTo(best_hostile));
+					bool is_cmd = best_hostile->ref() == commanded;
+					auto shot = retailSentryShot(flags, chance, sentryThreshold(i), is_cmd, cmd_alive,
+												 range_tiles, gapTo(best_hostile),
+												 overwatch_think || !is_cmd ||
+												 actor->canSee(commanded, false));
 					if(shot == RetailSentryShot::none)
 						continue;
 					// past the range / threshold gate: the next think in 0.075 s

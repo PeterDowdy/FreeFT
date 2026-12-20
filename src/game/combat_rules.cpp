@@ -554,8 +554,10 @@ AIAttackMove aiAttackMoveFlags(AITactic tactic, float range, float dist, int fla
 	bool back_off = reposition && range > 5.0f &&
 					((tactic == AITactic::hold && dist < 5.0f) ||
 					 (tactic == AITactic::retreat && dist < 10.0f));
-	// 0x51a8bf: no flag, or the AP flag (quirk: it hides every other flag)
-	bool clear = flags == 0 || (flags & attack_bad_ap);
+	// 0x51a8bf: no flag but the AP one. Retail bug A13: retail let the AP flag hide every other
+	// flag (a unit short of AP was told "fire" out of range or without ammo); fixed: only an AP
+	// shortfall alone leaves the attack clear (the attack waits for the AP)
+	bool clear = (flags & ~attack_bad_ap) == 0;
 	bool in_range = !(flags & attack_bad_range);
 	M mode = M::fire;
 	if(!(clear && chance > 29 && can_hit && !back_off)) {
@@ -564,6 +566,10 @@ AIAttackMove aiAttackMoveFlags(AITactic tactic, float range, float dist, int fla
 				mode = M::back_off;
 			else if(tactic == AITactic::retreat && !can_hit)
 				mode = M::retreat;
+			// Retail bug A13: a weapon reaching 5+ tiles kept "fire" with a flag set and the
+			// attack was refused; fixed: it moves up like the short-range branch does
+			else if(!clear)
+				mode = M::approach;
 		} else {
 			mode = M::approach;
 		}
@@ -829,24 +835,33 @@ RetailSentrySearch retailSentrySearch(int mode, bool armed, int commanded, bool 
 	bool off = mode == 0 && !armed, defensive = mode == 1 && !armed;
 	if(off)
 		return out;
-	if(defensive) {
+	// retail bug A15 fixed: the nearest unit the think can shoot, else the nearest one
+	auto nearest = [](const std::vector<RetailSentryUnit> &units, bool by_gap, bool skip_hidden) {
+		int target = -1;
+		bool target_ready = false;
 		float best = 3.4028235e38f;
-		for(auto &unit : attackers)
-			if(unit.alive && unit.visible && unit.gap * unit.gap < best) {
-				best = unit.gap * unit.gap;
-				out.target = unit.id;
+		for(auto &unit : units) {
+			if(!unit.alive || !unit.visible || (skip_hidden && unit.hidden_turret))
+				continue;
+			float d = by_gap ? unit.gap * unit.gap : unit.dist_sq;
+			if(target_ready && !unit.ready)
+				continue;
+			if((unit.ready && !target_ready) || d < best) {
+				best = d;
+				target = unit.id;
+				target_ready = unit.ready;
 			}
+		}
+		return target;
+	};
+	if(defensive) {
+		out.target = nearest(attackers, true, false);
 		if(out.target != -1) {
 			out.found = true;
 			return out;
 		}
 	}
-	float best = 3.4028235e38f;
-	for(auto &unit : enemies)
-		if(unit.alive && unit.visible && !unit.hidden_turret && unit.dist_sq < best) {
-			best = unit.dist_sq;
-			out.target = unit.id;
-		}
+	out.target = nearest(enemies, false, true);
 	if(out.target == -1)
 		return out;
 	out.found = true;
@@ -862,7 +877,11 @@ float retailSentryAttackerKeepRange(float weapon_range) {
 }
 
 RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_commanded,
-								  bool commanded_alive, float range, float gap) {
+								  bool commanded_alive, float range, float gap,
+								  bool commanded_seen) {
+	// retail bug A19 fixed: an unseen commanded target is walked up to
+	if(is_commanded && !commanded_seen)
+		return RetailSentryShot::pursue;
 	if(flags & attack_bad_range) {
 		if(!is_commanded)
 			return RetailSentryShot::none;

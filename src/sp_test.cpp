@@ -784,17 +784,24 @@ static int testAi17Sentry(World &world, Actor *actor, SinglePlayerMode &sp, Sold
 	check(!call_shot || rpg.sentry_aim_zone == 1, "the command's aim location becomes +0x1b5");
 	rpg.sentry_aim_zone = aim_zone_aimed_torso;
 	rpg.aim_zone = old_zone;
-	// 0x53ef80 -> 0x2c4: a hostile hit drops the commanded target
+	// 0x53ef80 -> 0x2c4: a hostile hit drops the sentry target. Retail bug A18 fixed: the
+	// commanded target (the persistent attack) is kept (retail dropped it, even when the shooter
+	// was that target). No AP: the kept attack does not fire during the check.
 	rpg.sentry_target = target->ref();
 	rpg.sentry_next_think = 1e9;
+	rpg.ap = 0.0f;
 	actor->onImpact(DamageType::bludgeoning, 0.0f, float3(), target->ref());
+	check(sp.hasAutoAttack(ref) && sp.autoAttackTarget(ref) == target->ref(),
+		  "hit by its target: commanded target kept (A18)");
+	check(!rpg.sentry_target && rpg.sentry_next_think == 0.0,
+		  "hit by a hostile: sentry target cleared, think due at once");
 	for(int f = 0; f < 120 && actor->currentOrder() != OrderTypeId::idle; f++) {
 		world.simulate(1.0 / 60.0);
 		actor = world.refEntity<Actor>(ref);
 	}
-	check(!sp.hasAutoAttack(ref), "hit by a hostile: commanded target cleared");
-	check(!rpg.sentry_target && rpg.sentry_next_think == 0.0,
-		  "hit by a hostile: sentry target cleared, think due at once");
+	check(sp.hasAutoAttack(ref), "after the hit: the persistent attack goes on (A18)");
+	sp.clearAutoAttack(ref);
+	rpg.sentry_target = EntityRef();
 	bool listed = false;
 	for(auto a : rpg.sentry_attackers)
 		listed |= a == target->ref();
@@ -1342,6 +1349,37 @@ int testRetailTeams(const string &map_name) {
 			  format("Sentries (%) and Raiders (%) ignore each other", sf.size(), rf.size()));
 		check(allOf(rf, [&](int f) { return world->factionsHostile(f, 0); }),
 			  "Raiders are hostile to the squad");
+	}
+
+	// Retail bug A14 fixed: a squad hit on an AI unit lowers its team's alignment towards the
+	// squad (0x54bb73 -> 0x502200) only when it does damage (retail: every damage event, so a
+	// 0-damage hit made a neutral team hostile for good)
+	{
+		auto w = makeWorld();
+		auto *wsp = dynamic_cast<SinglePlayerMode *>(w->gameMode());
+		const auto &rel = w->factions();
+		const PlayableCharacter *pc = wsp ? wsp->pcAt(0) : nullptr;
+		Actor *victim = nullptr;
+		for(int n = 0; n < w->entityCount() && pc && !victim; n++)
+			if(auto *a = w->refEntity<Actor>(n);
+			   a && !a->isDead() && !wsp->isMissionPC(a->ref()) && a->retailTeam() >= 0 &&
+			   a->retailTeam() != rel.squadTeam() && a->factionId() != neutral_faction_id &&
+			   rel.alignmentTowards(a->retailTeam(), rel.squadTeam()) > -10 &&
+			   a->hitPoints() > 20)
+				victim = a;
+		check(victim != nullptr, "map has an AI unit to hit");
+		if(victim) {
+			int team = victim->retailTeam(), before = rel.alignmentTowards(team, rel.squadTeam());
+			victim->onImpact(DamageType::bullet, 0.0f, float3(0.0f, 0.0f, 0.0f), pc->entityRef());
+			check(rel.alignmentTowards(team, rel.squadTeam()) == before,
+				  format("0-damage hit on team %: alignment stays %", rel.teamName(team), before));
+			victim->onImpact(DamageType::bullet, 8.0f, float3(0.0f, 0.0f, 0.0f), pc->entityRef(),
+							 0.0f, 1.0f);
+			check(rel.alignmentTowards(team, rel.squadTeam()) ==
+					  game::retailAlignmentChange(before, game::retail_alignment_damage),
+				  format("8-damage hit: alignment % -> %", before,
+						 rel.alignmentTowards(team, rel.squadTeam())));
+		}
 	}
 
 	// Pick a friendly (faction 0) team and a hostile team present on the map

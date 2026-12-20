@@ -83,6 +83,16 @@ float retailTauntBaseChance(RetailTaunt taunt) {
 		return 0.3f;
 	case RetailTaunt::flee:
 		return 0.8f;
+	case RetailTaunt::damage:
+		return 0.5f;
+	case RetailTaunt::torso:
+	case RetailTaunt::head:
+	case RetailTaunt::groin:
+		return 1.0f;
+	case RetailTaunt::eyes:
+	case RetailTaunt::arm:
+	case RetailTaunt::leg:
+		return 0.0f;
 	}
 	return 0.0f;
 }

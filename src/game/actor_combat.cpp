@@ -845,6 +845,17 @@ int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int h
 	return retailAttackCheckFlags(st);
 }
 
+bool Actor::retailSentryGateOpen(const Entity &target, int threshold) {
+	auto mode = validateAttackMode(none);
+	if(!mode)
+		return false;
+	RetailAttackCheck check;
+	check.line_of_fire = false;
+	if(retailAttackFlags(*mode, target, -1, check) & attack_bad_range)
+		return false;
+	return int(estimateHitChance(m_inventory.weapon(), &target) * 100.0f) >= threshold;
+}
+
 bool Actor::retailSentryReady(const Entity &target, int hand) const {
 	const Item &item = m_inventory.handItem(hand);
 	RetailUseReason use =

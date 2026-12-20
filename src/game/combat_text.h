@@ -5,6 +5,7 @@
 
 #include "game/base.h"
 #include "game/entity.h"
+#include "game/retail_formulas.h"
 
 // Retail Fallout Tactics combat text (catalogue 4g):
 //  - combat log lines in locale/game/combat.txt formats (CombatHitTarget_N, CombatMissTarget,
@@ -83,6 +84,9 @@ namespace combat_text {
 	void post(string text, MsgClass);
 	void popup(EntityRef target, string text, bool is_bark = false);
 
+	// Retail bug A20 fix: the taunt event a damaged target raises for its hit location (retail
+	// combat.txt location 1..8; 0: none -> Damage): taunts.txt category and event
+	std::pair<const char *, RetailTaunt> damageTaunt(int location);
 	// Random taunt line for "<race>_<category>" (e.g. Generic_Missed); empty if none.
 	string randomTaunt(Str race, Str category);
 

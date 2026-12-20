@@ -53,9 +53,13 @@ float retailSneakDetectRange(const SneakDetectParams &);
 // True when the observer spots the sneaker at distance d (tiles, to the bbox edge).
 bool retailSneakDetected(const SneakDetectParams &, float distance);
 
-// Taunts (Controller vfunc 0x238 = 0x52ac10). Only Advance (0x51abce), Flee (0x51b787) and,
-// after an attack (0x54e101), Attack (attacker, damage > 0) / Missed (target) are raised.
-enum class RetailTaunt { advance, attack, missed, flee };
+// Taunts (Controller vfunc 0x238 = 0x52ac10). Retail raises only Advance (0x51abce), Flee
+// (0x51b787) and, after an attack (0x54e101), Attack (attacker, damage > 0) / Missed (target).
+// Retail bug A20: the table also has Damage (0.5) and the hit locations Torso / Head / Groin
+// (1.0; Eyes / Arm / Leg 0), and taunts.txt has their lines, but nothing raised them; fixed:
+// after an attack that did damage the target raises its hit location (aimed or critical hit
+// with a location), else Damage (combat_text::reportDamage).
+enum class RetailTaunt { advance, attack, missed, flee, damage, torso, head, eyes, arm, groin, leg };
 float retailTauntBaseChance(RetailTaunt);
 // chance = clamp(p x 0.5 x (now - last taunt - 2 s), 0, 1), x 0.25 if the same unit taunted last
 // (per controller); p >= 1 always taunts.

@@ -4607,10 +4607,11 @@ void DeathMatchServer::onUnitHit(EntityRef victim, EntityRef source) {
 	// 0x54c5b3 -> vfunc 0x2e4 for a hostile (0x5e6a90) source
 	if(!actor || !src || findPC(victim).client_id < 0 || !mpEnemies(m_world, *actor, *src))
 		return;
-	// 0x53ef80 starts with 0x2c4: the current and commanded targets are dropped, the next think
-	// is due now
-	clearCommandedTarget(victim);
+	// 0x53ef80 starts with 0x2c4: the current target is dropped, the next think is due now.
+	// Retail bug A18 fixed: the commanded target is kept (retail dropped it too; see
+	// Actor::onImpact)
 	MpSentry &st = m_sentry[victim];
+	st.target = EntityRef();
 	st.next_think = 0.0;
 	// dead entries and those beyond min(weapon range, 40) are dropped, then the source added
 	Weapon w = actor->inventory().weapon();
@@ -4765,7 +4766,10 @@ void DeathMatchServer::tickMpSentries() {
 			// 0x53f480 every 0.5 s (+0x1a9); in between the last target is kept
 			if(now >= st.next_search) {
 				st.next_search = now + retail_sentry_search_seconds;
-				bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
+				// (retail bug A19 fixed: the commanded target is kept seen or not; an overwatch think
+				// off the unit's turn does not walk, so it keeps retail's seen test)
+				bool cmd_ok =
+					cmd_alive && (!overwatch_think || actor->canSee(commanded, false));
 				std::vector<RetailSentryUnit> attackers, enemies;
 				for(auto aref : st.attackers)
 					if(const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(aref)) {
@@ -4773,6 +4777,8 @@ void DeathMatchServer::tickMpSentries() {
 						unit.id = aref.index();
 						unit.alive = alive(aref) != nullptr;
 						unit.visible = unit.alive && actor->canSee(aref, false);
+						unit.ready = unit.visible && actor->retailSentryGateOpen(
+														 *u, sentryThresholdPercent(st.threshold));
 						unit.gap = gapTo(u);
 						attackers.push_back(unit);
 					}
@@ -4788,6 +4794,8 @@ void DeathMatchServer::tickMpSentries() {
 					RetailSentryUnit unit;
 					unit.id = n;
 					unit.visible = actor->canSee(other->ref(), false);
+					unit.ready = unit.visible && actor->retailSentryGateOpen(
+													 *other, sentryThresholdPercent(st.threshold));
 					float dt = d / world_units_per_retail_tile;
 					unit.dist_sq = dt * dt;
 					enemies.push_back(unit);
@@ -4850,9 +4858,11 @@ void DeathMatchServer::tickMpSentries() {
 			int flags = actor->retailAttackFlags(mode, *target, -1, check);
 			int chance = int(actor->estimateHitChance(w, target) * 100.0f);
 			float range_tiles = w.range(mode) / world_units_per_retail_tile;
-			auto shot = retailSentryShot(flags, chance, sentryThresholdPercent(st.threshold),
-										 target->ref() == commanded, cmd_alive, range_tiles,
-										 gapTo(target));
+			bool is_cmd = target->ref() == commanded;
+			auto shot = retailSentryShot(flags, chance, sentryThresholdPercent(st.threshold), is_cmd,
+										 cmd_alive, range_tiles, gapTo(target),
+										 overwatch_think || !is_cmd ||
+											 actor->canSee(commanded, false));
 			if(shot == RetailSentryShot::none)
 				continue;
 			st.next_think = now + retail_sentry_engaged_think_seconds;

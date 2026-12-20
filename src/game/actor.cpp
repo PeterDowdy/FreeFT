@@ -479,12 +479,6 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		}
 	}
 
-	// Retail Actor damage 0x54b720 -> 0x502200 (0x54bb73): a squad unit's hit on a living AI
-	// unit lowers that unit's team alignment towards the squad by 1 (current matrix only)
-	if(!isClient() && source && source != ref() && !isDead())
-		if(auto *spm = SinglePlayerMode::activeInstance())
-			spm->retailAlignmentEvent(source, ref(), retail_alignment_damage);
-
 	// Pyromaniac fire x 1.15 belongs to the weapon damage roll (0x5d9b9a), before armour.
 	const SoldierRPG *src_sheet = nullptr;
 	if(const auto *spm = SinglePlayerMode::activeInstance(); spm && source && source != ref())
@@ -603,10 +597,11 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		// (retail turrets are actors: FreeFT Turret sources count too)
 		const ThinkingEntity *src = refEntity<ThinkingEntity>(source);
 		if(src && world() && world()->factionsHostile(factionId(), src->factionId())) {
-			// 0x53ef80 starts with 0x2c4: the commanded target (FreeFT: the CTB persistent
-			// attack) and the current sentry target are dropped, the next think is due now
-			if(sp)
-				sp->clearAutoAttack(ref());
+			// 0x53ef80 starts with 0x2c4: the current sentry target is dropped, the next think
+			// is due now. Retail bug A18: 0x2c4 also dropped the commanded target (FreeFT: the
+			// CTB persistent attack), even when the shooter was that target, and an Off sentry
+			// then stopped attacking; fixed: a player's attack command stands until a new
+			// command or the target's death (the search still looks at it first)
 			rpg->sentry_target = EntityRef();
 			rpg->sentry_next_think = 0.0;
 			Weapon w = m_inventory.weapon();
@@ -670,6 +665,14 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	bool will_interrupt = damage > 0.0f && random() <= interruptChance(damage_type, damage, force);
 
 	if(!will_dodge) {
+		// Retail Actor damage 0x54b720 -> 0x502200 (0x54bb73): a squad unit's hit on a living AI
+		// unit lowers that unit's team alignment towards the squad by 1 (current matrix only).
+		// Retail bug A14: retail did it for every damage event, even 0 after armour, so one
+		// harmless hit made a neutral team (base 0: no drift back) hostile for good; fixed:
+		// only a hit that does damage counts
+		if(!isClient() && source && source != ref() && !isDead() && int(damage) > 0)
+			if(auto *spm = SinglePlayerMode::activeInstance())
+				spm->retailAlignmentEvent(source, ref(), retail_alignment_damage);
 		m_hit_points -= int(damage);
 		if(!isClient())
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);

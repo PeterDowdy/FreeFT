@@ -270,6 +270,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// SentryAI weapon check 0x53fed0 (retailSentryWeaponReady) for the item in `hand` against
 	// `target`; flag 0x40 is FreeFT's "Cannot use weapon in current stance"
 	bool retailSentryReady(const Entity &target, int hand) const;
+	// Retail bug A15 fix: the SentryAI think's range / threshold gate (retailSentryShot) passes
+	// for this target with the active weapon's current mode (in range, hit chance >= threshold %)
+	bool retailSentryGateOpen(const Entity &target, int threshold);
 	// Retail minimum range: an OnlyLong mode closer than 15 retail tiles (combat_rules.h)
 	bool tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const;
 	// Living target (retail vtable+0x100): not a robot, turret or vehicle

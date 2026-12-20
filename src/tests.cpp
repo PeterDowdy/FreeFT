@@ -61,6 +61,7 @@
 #include "net/server.h"
 #include "sys/retail_keys.h"
 #include "game/combat_text.h"
+#include "game/brain.h"
 
 #include <cmath>
 #include "game/retail_prefabs.h"
@@ -4566,14 +4567,14 @@ static void testAi15AttackCheckHandSwap() {
 	CHECK(retailSentryHandSwap(false, true, 0, false, true) == S::keep); // not a weapon
 	CHECK(retailSentryHandSwap(false, false, 0, true, true) == S::keep); // not its turn
 
-	// 0x519d50 with flags: any flag but AP stops "fire"; the AP flag hides the others (quirk)
+	// 0x519d50 with flags: any flag but AP stops "fire" (retail bug A13 fixed: the AP flag no
+	// longer hides the others; testBugfixAiAttackFlags)
 	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, 0, true, 60, false, 0.5f) == M::fire);
-	// (a weapon reaching 5+ tiles keeps mode 0 anyway; the attack itself is then refused)
 	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, 0, true, 60, false, 0.5f) == M::fire);
 	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, attack_bad_weapon, true, 60, false, 0.5f) ==
 		  M::approach);
 	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, attack_bad_weapon | attack_bad_ap, true, 60,
-							false, 0.5f) == M::fire);
+							false, 0.5f) == M::approach);
 	// too close (0x400) backs off like the reposition back-off
 	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 3, attack_too_close, true, 60, false, 0.5f) ==
 		  M::back_off);
@@ -6968,6 +6969,104 @@ static void testMp30IndividualTurnGroups() {
 	printf("  PASS\n");
 }
 
+// Retail-bugfix line, AI rows A13-A24 (docs/retail-bugfixes.md)
+static void testBugfixAiAttackAndSentry() {
+	printf("testBugfixAiAttackAndSentry\n");
+	using M = AIAttackMove;
+	// A13: the AP flag no longer hides the others; a long weapon with a flag set moves up
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, attack_bad_ap, true, 60, false, 0.5f) == M::fire);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, attack_bad_ammo | attack_bad_ap, true, 60, false,
+							0.5f) == M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 25, attack_bad_range, true, 60, false, 0.5f) ==
+		  M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, attack_blocked, true, 60, false, 0.5f) ==
+		  M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 12, attack_bad_ammo, true, 60, false, 0.5f) ==
+		  M::approach);
+	// (unchanged: too close still backs off, Retreat without a line of fire retreats)
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 3, attack_too_close, true, 60, false, 0.5f) ==
+		  M::back_off);
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 8, attack_bad_ammo, false, 60, false, 0.5f) ==
+		  M::retreat);
+
+	// A15: the nearest unit the think can shoot wins over a nearer one it cannot
+	std::vector<RetailSentryUnit> enemies(3);
+	enemies[0].id = 1, enemies[0].dist_sq = 4.0f, enemies[0].ready = false;
+	enemies[1].id = 2, enemies[1].dist_sq = 25.0f;
+	enemies[2].id = 3, enemies[2].dist_sq = 16.0f;
+	CHECK(retailSentrySearch(2, false, -1, false, {}, enemies).target == 3);
+	enemies[1].ready = enemies[2].ready = false;
+	CHECK(retailSentrySearch(2, false, -1, false, {}, enemies).target == 1); // none: the nearest
+	std::vector<RetailSentryUnit> attackers(2);
+	attackers[0].id = 7, attackers[0].gap = 1.0f, attackers[0].ready = false;
+	attackers[1].id = 8, attackers[1].gap = 6.0f;
+	CHECK(retailSentrySearch(1, false, -1, false, attackers, {}).target == 8);
+	// A19: an unseen commanded target is walked up to, whatever the weapon
+	CHECK(retailSentryShot(0, 90, 33, true, true, 20.0f, 10.0f, false) == RetailSentryShot::pursue);
+	CHECK(retailSentryShot(0, 90, 33, true, true, 20.0f, 10.0f, true) == RetailSentryShot::fire);
+	CHECK(retailSentryShot(0, 90, 33, false, true, 20.0f, 10.0f, false) == RetailSentryShot::fire);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testBugfixAiKickTauntsWaypoints() {
+	printf("testBugfixAiKickTauntsWaypoints\n");
+	// A17: a unit holding a weapon does not swap to the empty other hand's natural attack;
+	// natural against natural (both hands empty) and a weapon in the other hand still do
+	CHECK(!aiOtherHandHasAttackItem(false, 1, true, true));
+	CHECK(!aiOtherHandHasAttackItem(false, 0, false, true));
+	CHECK(aiOtherHandHasAttackItem(false, 1, true, false));
+	CHECK(aiOtherHandHasAttackItem(true, 0, false, true));
+
+	// A20: damaged targets raise their hit location, else Damage (0x52ac10 chances)
+	using T = RetailTaunt;
+	CHECK(retailTauntBaseChance(T::damage) == 0.5f);
+	CHECK(retailTauntBaseChance(T::torso) == 1.0f && retailTauntBaseChance(T::head) == 1.0f &&
+		  retailTauntBaseChance(T::groin) == 1.0f);
+	CHECK(retailTauntBaseChance(T::eyes) == 0.0f && retailTauntBaseChance(T::arm) == 0.0f &&
+		  retailTauntBaseChance(T::leg) == 0.0f);
+	CHECK(retailTauntChance(retailTauntBaseChance(T::head), 0.0, true) == 1.0f);
+	CHECK(combat_text::damageTaunt(0).second == T::damage &&
+		  string(combat_text::damageTaunt(0).first) == "Damage");
+	CHECK(combat_text::damageTaunt(1).second == T::torso);
+	CHECK(combat_text::damageTaunt(2).second == T::head);
+	CHECK(combat_text::damageTaunt(3).second == T::eyes);
+	CHECK(combat_text::damageTaunt(5).second == T::arm &&
+		  string(combat_text::damageTaunt(5).first) == "Arm");
+	CHECK(combat_text::damageTaunt(6).second == T::groin);
+	CHECK(combat_text::damageTaunt(8).second == T::leg);
+
+	// A21: Z02 "WP Morte" (map order): the second index-0 record becomes the missing 5
+	auto wp = [](int index, vector<int> next) {
+		MapWaypoint w;
+		w.tag = "WP Morte";
+		w.index = index;
+		w.next = std::move(next);
+		return w;
+	};
+	vector<MapWaypoint> morte = {wp(1, {4}), wp(4, {5, 1, 2, 3}), wp(0, {1}),
+								 wp(3, {1, 2}), wp(2, {2, 4, 3}), wp(0, {0})};
+	vector<const MapWaypoint *> refs;
+	for(auto &w : morte)
+		refs.push_back(&w);
+	CHECK(routeIndices(refs) == vector<int>({1, 4, 0, 3, 2, 5}));
+	// a route without missing indices keeps its duplicates (mission01 longfrontpatrol_wp)
+	vector<MapWaypoint> same = {wp(0, {0}), wp(0, {0}), wp(0, {0})};
+	vector<const MapWaypoint *> same_refs = {&same[0], &same[1], &same[2]};
+	CHECK(routeIndices(same_refs) == vector<int>({0, 0, 0}));
+	// only index-0 records are renumbered (mission11: a duplicate 3 stays)
+	vector<MapWaypoint> m11 = {wp(0, {1, 2, 3}), wp(3, {6}), wp(3, {7}), wp(2, {5})};
+	vector<const MapWaypoint *> m11_refs = {&m11[0], &m11[1], &m11[2], &m11[3]};
+	CHECK(routeIndices(m11_refs) == vector<int>({0, 3, 3, 2}));
+
+	// A22: the door Action picks a door it can use
+	CHECK(aiWaypointDoorUsable(false, false, false) && !aiWaypointDoorUsable(false, false, true) &&
+		  !aiWaypointDoorUsable(false, true, false));
+	CHECK(aiWaypointDoorUsable(true, true, true) && !aiWaypointDoorUsable(true, false, false));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -7088,6 +7187,8 @@ int main() {
 	testFin28CommandedTargetOverwatch();
 	testMp29SentryOverwatchMp();
 	testMp30IndividualTurnGroups();
+	testBugfixAiAttackAndSentry();
+	testBugfixAiKickTauntsWaypoints();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
