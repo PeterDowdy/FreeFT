@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+# Copyright (C) 2026 Peter Dowdy
 # This file is part of FreeFT. See license.txt for details.
 
 # Makes a release package (zip on Windows, tar.gz on Linux & macOS) out of a Release build.

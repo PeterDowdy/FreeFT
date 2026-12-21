@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Headless UI & HUD interface test harness for FreeFT.
 
 Runs FreeFT inside headless gamescope (1280x800), drives main-menu dialogs and

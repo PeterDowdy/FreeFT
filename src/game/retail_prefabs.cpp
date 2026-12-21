@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/retail_prefabs.h"

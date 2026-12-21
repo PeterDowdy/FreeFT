@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """End-to-end multiplayer stress harness for FreeFT.
 
 Launches a real headless `./freeft -server <temp_cfg.xml>` process, runs

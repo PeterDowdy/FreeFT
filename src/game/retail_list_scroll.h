@@ -1,4 +1,4 @@
-// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 
 // Retail list scrolling (bin5, BOS.exe). The window proc turns WM_MOUSEWHEEL into notches =

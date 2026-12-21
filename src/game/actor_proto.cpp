@@ -1,6 +1,7 @@
 /* Copyright (C) 2013 Krzysztof Jakubowski <nadult@fastmail.fm>
 
    This file is part of FreeFT.
+   Modified in fork by Peter Dowdy (2026)
 */
 
 #include "game/actor.h"

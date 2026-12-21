@@ -1,4 +1,4 @@
-// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail MP equip screen (BOS.exe WMultiEquip: gui/back/equip, tables/multiplayer items.txt,

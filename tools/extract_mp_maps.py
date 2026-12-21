@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Extract the multiplayer map headers (<mph> block) of the retail Fallout Tactics MP missions.
 
 Writes data/mp_maps.xml: for each core/missions/<Type>/<Name>.mis the game type

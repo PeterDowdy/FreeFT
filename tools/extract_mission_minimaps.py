@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Extract the Pip-Boy briefing maps of retail Fallout Tactics missions.
 
 Every retail .mis world stores a pre-rendered briefing map (the first <zar> image after

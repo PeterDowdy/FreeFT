@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail per-actor sprite recolouring (BOS.exe). Every retail sprite collection stores four

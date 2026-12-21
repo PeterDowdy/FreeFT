@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail blood (BOS.exe CombatFX, game/entity/unusable/combat-fx.cpp, ctor 0x593520, vtable

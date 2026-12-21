@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail popups of the Network Configuration screen (retail_lab R6.3, mp15):

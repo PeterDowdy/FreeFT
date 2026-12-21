@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Generate src/game/retail_item_map.h: retail Fallout Tactics item entity -> FreeFT item proto.
 
 Matching order for every retail item .ent (entities.jsonl, classes Weapon/Ammo/Armour/...):

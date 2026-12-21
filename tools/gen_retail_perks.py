@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
+
 # Generates FreeFT data/perks.xml from the retail BOS.exe perk table (@0x4a4500) and locale text.
 # Usage: python3 tools/gen_retail_perks.py <BOS.exe> <bos_unpacked/locale/game> data/perks.xml
 import struct,sys,re,html

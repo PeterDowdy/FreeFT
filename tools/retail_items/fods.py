@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
+
 """Minimal reader / writer for the sheets of data/tables.fods (flat ODS XML).
 
 Only the parts FreeFT's loader (src/sys/data_sheet.cpp) cares about are handled:

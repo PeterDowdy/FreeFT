@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Add the retail actor protos and actor / armour combos FreeFT lacked to data/tables.fods.
 
 1. Actors: retail "Actor" entities whose sprite is a unique mission / encounter sprite

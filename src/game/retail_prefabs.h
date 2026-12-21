@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail campaign starting characters ("PREFABS - STARTING CHARACTERS", locale/game/characters.txt):

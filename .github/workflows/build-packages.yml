@@ -1,5 +1,6 @@
 # Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 # This file is part of libfwk. See license.txt for details.
+# Modified in fork by Peter Dowdy (2026)
 
 # Builds prebuilt dependency packages (zips) as workflow artifacts. They are hosted as releases
 # (see dependencies.json and docs/release.md); this workflow never creates releases itself.

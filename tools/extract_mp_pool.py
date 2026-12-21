@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Extract the retail multiplayer premade character pool and item store.
 
 Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.txt

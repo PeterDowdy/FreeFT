@@ -1,5 +1,6 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
+// Modified in fork by Peter Dowdy (2026)
 
 #include "hud/weapon.h"
 #include "hud/main_panel.h"
