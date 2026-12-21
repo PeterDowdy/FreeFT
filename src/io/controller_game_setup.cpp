@@ -1,4 +1,4 @@
-// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 
 // MP game setup screen (catalogue §4d.12): retail gui/back/game_setup.zar (800x600) with the

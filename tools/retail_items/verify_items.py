@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Check FreeFT item protos (data/tables.fods) against the retail Fallout Tactics 1.27 entities.
 
 For every proto of the Weapons, Ammo, Armours and Other_items sheets the retail .ent it represents

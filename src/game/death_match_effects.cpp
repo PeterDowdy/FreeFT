@@ -1,4 +1,4 @@
-// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 
 // Multiplayer item effects on the DeathMatch server (blk1): chems, drinks, food and books used

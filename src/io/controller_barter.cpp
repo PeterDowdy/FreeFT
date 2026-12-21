@@ -1,4 +1,4 @@
-// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 
 // Retail barter and gamble (BOS.exe WBarterTable 0x454330, catalogue §4c Barter). Prices come

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Fill data/tables.fods item sheets with retail Fallout Tactics 1.27 item data.
 
 Reads the decoded retail entities (entities.jsonl, produced by an external .ent decoder that is

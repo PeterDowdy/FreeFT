@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Generate src/game/retail_campaign_data.cpp from the retail Fallout Tactics campaign data.
 
 Sources (all read-only, extracted from the retail 1.27 archives):

@@ -216,7 +216,7 @@ See [docs/testing.md](docs/testing.md) for the full regression set. In short:
 ## Credits and license
 
 FreeFT was created by **Krzysztof Jakubowski** (nadult), who wrote the engine this port is built
-on, and libfwk. This fork keeps his copyright notices.
+on, and libfwk. Upstream files keep his copyright notices with fork modification notices; new files are Copyright (C) 2026 Peter Dowdy.
 
 FreeFT is licensed under the GNU General Public License v3; see [license.txt](license.txt).
 Fallout Tactics is a game by Micro Forte, published by Interplay. Its data is not part of this

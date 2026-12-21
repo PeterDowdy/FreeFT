@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Peter Dowdy
+# This file is part of FreeFT. See license.txt for details.
 """Extract per-mission media declarations from retail Fallout Tactics .mis files.
 
 Writes data/mission_media.xml with, for every mission that declares them:

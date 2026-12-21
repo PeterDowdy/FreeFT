@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail HOST flow (catalogue §6.1-6.3) on the retail art:

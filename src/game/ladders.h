@@ -1,3 +1,4 @@
+// Copyright (C) 2026 Peter Dowdy
 // This file is part of FreeFT. See license.txt for details.
 //
 // Retail ladders (BOS.exe). Map tile instances carry the editor flag "Climbable" (instance
