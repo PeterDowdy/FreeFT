@@ -658,12 +658,12 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 	}
 
 	// The 800-wide retail bar is centred in game_bar_long. Its first 8x8 lamp
-	// starts at (368, 35) in the inner bar, with one pixel between lamps.
+	// starts at (368, 34) in the inner bar, with one pixel between lamps.
 	if(m_has_living_actor && m_ap_front && m_ap_back) {
 		const int count = clamp(m_max_ap, 0, 29);
 		for(int i = 0; i < count; i++) {
 			const auto &lamp = i < m_cur_ap ? m_ap_front : m_ap_back;
-			float2 pos = r.min() + float2(480 + 9 * i, 35);
+			float2 pos = r.min() + float2(480 + 9 * i, 34);
 			out.setMaterial({lamp, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(FRect(pos, pos + float2(lamp->size2D())), FColor(1, 1, 1, alpha()));
 		}

@@ -7429,7 +7429,7 @@ void Controller::drawDragSelectionBox(Canvas2D &canvas) const {
 			  float2(float(max(m_drag_start.x, m_drag_end.x)),
 					 float(max(m_drag_start.y, m_drag_end.y))));
 	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addRect(sel, FColor(0.42f, 1.0f, 0.48f, 0.94f));
+	canvas.addRect(sel, FColor(0.0f, 1.0f, 0.0f, 1.0f));
 	canvas.setMaterial({});
 }
 
