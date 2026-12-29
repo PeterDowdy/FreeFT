@@ -30,7 +30,7 @@ FColor HudWeapon::pictureColor() const {
 void HudWeapon::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
 	if(m_highlighted_time > 0.02f) {
-		out.setMaterial({});
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(rect, FColor(0.22f, 0.36f, 0.22f, 0.22f * m_highlighted_time));
 	}
 
@@ -42,8 +42,8 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 	// Retail bay labels (r3_inv, hud_fieldMedicKit): (230, 200, 75) on the active hand, exactly
 	// half of it on the other one
 	FColor label_color = m_active_hand ? FColor(Color(230, 200, 75)) : FColor(Color(115, 100, 37));
-	const auto &label_font = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
-	FRect label_area(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
+	const auto &label_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+	FRect label_area(rect.min() + float2(8, 4), rect.max() - float2(17, 4));
 	auto drawStackCount = [&] {
 		if(m_stack_count > 1)
 			res::drawText(label_font, out, label_area,
@@ -190,9 +190,9 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 						  sp->weaponAPCost(actor, active_mode, clamped_aim) :
 						  sp->weaponAPCost(actor, active_mode, 0, false, &m_weapon);
 
-		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
-		// Retail draws the mode and AP cost in fnt_large
-		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
+		FRect label_rect = label_area;
+		// Retail draws the mode and AP cost in fnt_medium
+		const auto &sfont = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
 		FontStyle mode_style{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top};
 		res::drawText(sfont, out, label_rect, mode_style, mode_text);
 
@@ -207,42 +207,34 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		}
 
 		if(m_weapon.proto().max_ammo > 0) {
-			// Retail vertical ammo bar inside a recessed dark channel along the right edge
-			FRect bar_bg(rect.ex() - 8.0f, rect.y() + 5.0f, rect.ex() - 2.0f, rect.ey() - 5.0f);
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			if(m_ammo_count <= 0) {
-				out.addFilledRect(bar_bg, FColor(0.08f, 0.03f, 0.03f, 0.92f));
-				out.addRect(bar_bg, FColor(0.92f, 0.22f, 0.18f, 0.95f));
-				out.setMaterial({});
-				FontStyle empty_style{(IColor)FColor(0.98f, 0.26f, 0.22f, 1.0f), ColorId::black,
-									  HAlign::right, VAlign::bottom};
-				res::drawText(sfont, out, label_rect, empty_style, "EMPTY");
-			} else {
-				float frac =
-					clamp(float(m_ammo_count) / float(m_weapon.proto().max_ammo), 0.0f, 1.0f);
-				out.addFilledRect(bar_bg, FColor(0.04f, 0.07f, 0.04f, 0.92f));
-				float inner_h = max(0.0f, bar_bg.height() - 2.0f);
-				float fill_h = inner_h * frac;
-				if(fill_h > 0.5f) {
-					FColor bar_col = frac > 0.25f ? FColor(0.22f, 0.88f, 0.28f, 0.95f) :
-													FColor(0.92f, 0.28f, 0.20f, 0.95f);
-					out.addFilledRect(FRect(bar_bg.x() + 1.0f, bar_bg.ey() - 1.0f - fill_h,
-											bar_bg.ex() - 1.0f, bar_bg.ey() - 1.0f),
-									  bar_col);
-				}
-				out.addRect(bar_bg, FColor(0.32f, 0.36f, 0.28f, 0.90f));
-				out.setMaterial({});
+			// The retail cartridge scale has nineteen two-pixel marks in a 9x42 channel.
+			bool left = actor && (actor->inventory().activeHand() == 0) == m_active_hand;
+			float2 pos = rect.min() + float2(129, 5);
+			if(auto channel = res::getGuiTexture(left ? "btn/lhand_upa" : "btn/rhand_upa")) {
+				out.setMaterial({channel, ColorId::white, SimpleBlendingMode::normal});
+				out.addFilledRect(FRect(pos, pos + float2(9, 42)));
 			}
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			int count = clamp((19 * m_ammo_count + m_weapon.proto().max_ammo - 1) /
+								  m_weapon.proto().max_ammo, 0, 19);
+			for(int i = 0; i < count; ++i) {
+				float2 start = pos + float2(5, 39 - 2 * i);
+				out.addFilledRect(FRect(start, start + float2(2, 1)), FColor(Color(60, 248, 0)));
+			}
+			out.setMaterial({});
+			if(!count)
+				res::drawText(sfont, out, label_rect,
+							  {Color(250, 66, 25), ColorId::black, HAlign::right, VAlign::bottom}, "EMPTY");
 		}
 	} else {
-		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
-		FRect label_rect(rect.min() + float2(6.0f, 4.0f), rect.max() - float2(6.0f, 4.0f));
+		const auto &sfont = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		FRect label_rect = label_area;
 		// Empty hand: the natural weapon (Hand1 punch, Hand2 kick) and its AP in either bay
 		// (R6.1 r6_bays_after: "STRONG KICK" "4AP")
 		string label = m_unarmed_label.empty() ? string(locale::get("mode_punch", "Punch")) :
 												 m_unarmed_label;
 		res::drawText(sfont, out, label_rect,
-				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
+				   {(IColor)label_color, ColorId::black, HAlign::right, VAlign::top},
 				   toUpper(label));
 		res::drawText(sfont, out, label_rect,
 				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
