@@ -33,6 +33,7 @@ class HudMainPanel : public HudLayer {
 	void onDraw(Canvas2D &out) const override;
 
 	PVImageView m_bar_tex, m_panel_tex;
+	PVImageView m_ap_front, m_ap_back;
 	PHudWeapon m_hud_weapon;
 	PHudWeapon m_hud_weapon2;
 	PHudCharIcon m_hud_char_icon;
@@ -48,7 +49,6 @@ class HudMainPanel : public HudLayer {
 	bool m_prefer_burst = false;
 	bool m_reload_mode = false;
 	bool m_has_living_actor = false;
-	bool m_is_tb_mode = false;
 	EntityRef m_last_actor_ref;
 	string m_last_weapon_id;
 	int m_cur_ap = 0;

@@ -6507,11 +6507,50 @@ void Controller::submitSaveShot(Canvas2D &frame) const {
 	m_save_shot_waiting = true;
 }
 
+// misc/circle has a single frame and a flat 3x3 footprint. Sort it with the
+// floor and actors so boots, scenery and walls can cover the ring.
+void Controller::addUnitCircles(SceneRenderer &scene) const {
+	const int index = Sprite::find("misc/circle");
+	if(!Sprite::isValidIndex(index))
+		return;
+	(void)Sprite::getPartial("misc/circle");
+	const Sprite &circle = Sprite::get(index);
+	const IRect rect = circle.getRect(0, 0, 0);
+	FRect uv;
+	auto texture = circle.getFrame(0, 0, 0, uv);
+	const float3 size(circle.bboxSize());
+	const FBox footprint(float3(0), size);
+	auto addCircle = [&](const Actor &actor, Color color) {
+		const FBox box = actor.boundingBox();
+		float3 pos = box.center() - size * 0.5f;
+		pos.y = box.y();
+		scene.add(texture, rect, pos, footprint, color, uv, false);
+	};
+
+	const int active = squadActiveIndex();
+	for(int i = 0; i < squadCount(); i++) {
+		if(i != active && !m_command_all_squad && !isOneOf(i, m_selected_pcs))
+			continue;
+		if(const Actor *actor = squadActor(i); actor && m_viewer.isEntityShown(actor->ref()))
+			addCircle(*actor, ColorId::white);
+	}
+
+	if(singlePlayerMode()) {
+		for(int i = 0; i < m_world->entityCount(); i++) {
+			const Actor *actor = m_world->refEntity<Actor>(i);
+			if(actor && !actor->isDead() && m_viewer.isEntitySeen(actor->ref()) &&
+			   m_world->factionsHostile(0, actor->factionId()))
+				addCircle(*actor, ColorId::red);
+		}
+	}
+}
+
 void Controller::drawScene(Canvas2D &canvas) const {
 	auto viewport = canvas.viewport();
 	SceneRenderer scene_renderer(viewport, m_view_pos);
 	scene_renderer.setZoom(m_camera_zoom);
 	m_viewer.addToRender(scene_renderer);
+	addUnitCircles(scene_renderer);
 
 	if(const auto *sp = singlePlayerMode()) {
 		// Retail draws every vehicle as its sprite: the squad's (moving) vehicle and the parked
@@ -7403,9 +7442,9 @@ void Controller::drawDragSelectionBox(Canvas2D &canvas) const {
 					 float(min(m_drag_start.y, m_drag_end.y))),
 			  float2(float(max(m_drag_start.x, m_drag_end.x)),
 					 float(max(m_drag_start.y, m_drag_end.y))));
-	canvas.setMaterial({});
-	canvas.addFilledRect(sel, FColor(0.20f, 0.88f, 0.32f, 0.18f));
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addRect(sel, FColor(0.42f, 1.0f, 0.48f, 0.94f));
+	canvas.setMaterial({});
 }
 
 void Controller::drawCombatLog(Canvas2D &canvas) const {
@@ -7615,63 +7654,6 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 	// 0c. Ranged weapon fire uses native 3D projectile sprites + dynamic lighting (no 2D debug circles)
 
 	const auto *sp = singlePlayerMode();
-	if(sp) {
-		// Retail tactical unit foot rings (green for squad, red for visible hostiles, amber for NPCs)
-		canvas.setMaterial({});
-		float prev_w = canvas.segmentWidth();
-		canvas.setSegmentWidth(2.0f * z);
-		FRect vp(canvas.viewport());
-		EntityRef active_ref = sp->pcAt(sp->activePCIndex()) ?
-								   sp->pcAt(sp->activePCIndex())->entityRef() :
-								   EntityRef();
-		for(int n = 0; n < m_world->entityCount(); n++) {
-			const Actor *act = m_world->refEntity<Actor>(n);
-			if(!act || act->isDead())
-				continue;
-			float3 pos = act->pos();
-			bool is_pc = false;
-			for(int i = 0; i < sp->pcCount(); i++) {
-				if(const auto *pc = sp->pcAt(i); pc && pc->entityRef() == act->ref()) {
-					is_pc = true;
-					break;
-				}
-			}
-			// Hide non-PC rings in fog of war or out of line of sight
-			if(!is_pc && m_fow_enabled && m_fow_w > 0 && m_fow_h > 0) {
-				int cx = clamp((int)std::floor(pos.x / s_fow_cell_size), 0, m_fow_w - 1);
-				int cz = clamp((int)std::floor(pos.z / s_fow_cell_size), 0, m_fow_h - 1);
-				if(m_fow_grid[cz * m_fow_w + cx] < 2)
-					continue;
-				bool seen_by_pc = false;
-				for(int i = 0; i < sp->pcCount(); i++) {
-					const auto *pc = sp->pcAt(i);
-					Actor *pc_act = pc ? m_world->refEntity<Actor>(pc->entityRef()) : nullptr;
-					if(pc_act && !pc_act->isDead() && pc_act->canSee(act->ref())) {
-						seen_by_pc = true;
-						break;
-					}
-				}
-				if(!seen_by_pc)
-					continue;
-			}
-			float2 pt = worldToViewport(pos);
-			float rx = 18.0f * z, ry = 10.0f * z;
-			if(pt.x + rx < vp.x() || pt.x - rx > vp.ex() || pt.y + ry < vp.y() ||
-			   pt.y - ry > vp.ey())
-				continue;
-			FColor ring_col;
-			if(act->ref() == active_ref)
-				ring_col = FColor(0.22f, 0.98f, 0.30f, 0.92f);
-			else if(is_pc)
-				ring_col = FColor(0.18f, 0.72f, 0.24f, 0.75f);
-			else if(m_world->factionsHostile(0, act->factionId()))
-				ring_col = FColor(0.92f, 0.14f, 0.14f, 0.88f);
-			else
-				ring_col = FColor(0.85f, 0.78f, 0.25f, 0.65f);
-			canvas.addEllipse(pt, float2(rx, ry), ring_col, 24);
-		}
-		canvas.setSegmentWidth(prev_w);
-	}
 	if(!sp) {
 		const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 		if(!dm)
