@@ -253,6 +253,8 @@ FRect HudMainPanel::weaponBayRect(int hand) const {
 HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_bar_tex = res::getGuiTexture("back/game_bar_long");
 	m_panel_tex = res::getGuiTexture("back/game_bar_panel");
+	m_ap_front = res::getGuiTexture("misc/ap_dot_front");
+	m_ap_back = res::getGuiTexture("misc/ap_dot_back");
 
 	m_hud_char_icon = make_shared<HudCharIcon>(s_portrait_bay);
 	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
@@ -322,8 +324,7 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 
 	attach(m_hud_weapon);
 	attach(m_hud_weapon2);
-	// AP pip strip (drawn in onDraw at x = 468.., y = 36.5) gets an actionPoints tooltip
-	m_ap_zone = make_shared<HudTooltipZone>(FRect(464.0f, 30.0f, 610.0f, 43.0f));
+	m_ap_zone = make_shared<HudTooltipZone>(FRect(480.0f, 35.0f, 741.0f, 43.0f));
 	attach(m_ap_zone);
 	attach(m_hud_char_icon);
 	attach(m_btn_radar);
@@ -656,35 +657,15 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.setMaterial({});
 	}
 
-	// Retail circular green AP LED pips strip above the weapon bays
-	if(m_max_ap > 0) {
-		int pips = clamp(m_max_ap, 1, 14);
-		int lit = clamp(m_cur_ap, 0, pips);
-		float start_x = r.x() + 468.0f;
-		float pip_cy = r.y() + 36.5f;
-		float a = alpha();
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-
-		// Subtle left turn-mode indicator pip
-		float2 mode_c(r.x() + 456.0f, pip_cy);
-		out.addFilledEllipse(mode_c, float2(3.6f, 3.6f), FColor(0.06f, 0.07f, 0.05f, 0.92f * a), 16);
-		out.addFilledEllipse(mode_c, float2(2.6f, 2.6f),
-							 m_is_tb_mode ? FColor(0.92f, 0.70f, 0.22f, 0.90f * a) :
-											FColor(0.22f, 0.28f, 0.20f, 0.78f * a),
-							 16);
-
-		for(int i = 0; i < pips; i++) {
-			float2 c(start_x + i * 10.0f + 3.5f, pip_cy);
-			out.addFilledEllipse(c, float2(3.8f, 3.8f), FColor(0.06f, 0.08f, 0.06f, 0.92f * a), 16);
-			if(i < lit) {
-				out.addFilledEllipse(c, float2(3.0f, 3.0f), FColor(0.16f, 0.88f, 0.24f, 0.96f * a),
-									 16);
-				out.addFilledEllipse(c - float2(0.8f, 0.8f), float2(1.1f, 1.1f),
-									 FColor(0.68f, 1.0f, 0.70f, 0.85f * a), 10);
-			} else {
-				out.addFilledEllipse(c, float2(3.0f, 3.0f), FColor(0.09f, 0.14f, 0.09f, 0.90f * a),
-									 16);
-			}
+	// The 800-wide retail bar is centred in game_bar_long. Its first 8x8 lamp
+	// starts at (368, 35) in the inner bar, with one pixel between lamps.
+	if(m_has_living_actor && m_ap_front && m_ap_back) {
+		const int count = clamp(m_max_ap, 0, 29);
+		for(int i = 0; i < count; i++) {
+			const auto &lamp = i < m_cur_ap ? m_ap_front : m_ap_back;
+			float2 pos = r.min() + float2(480 + 9 * i, 35);
+			out.setMaterial({lamp, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(pos, pos + float2(lamp->size2D())), FColor(1, 1, 1, alpha()));
 		}
 		out.setMaterial({});
 	}
@@ -721,7 +702,6 @@ void HudMainPanel::onUpdate(double time_diff) {
 
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	const auto *dm = is_sp || !m_world ? nullptr : dynamic_cast<const DeathMatch *>(m_world->gameMode());
-	m_is_tb_mode = (sp && sp->combatMode() != CombatMode::real_time) || (dm && dm->isTurnBased());
 	int ai_idx = 0;
 	if(sp) // per-character sentry of the selected (active) soldier (catalogue §3.14)
 		ai_idx = clamp((int)sp->sentryMode(sp->activePCIndex()), 0, 2);

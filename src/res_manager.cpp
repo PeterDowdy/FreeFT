@@ -83,6 +83,11 @@ Ex<PVImageView> ResManager::getTexture(Str name, bool font_tex) {
 		tex.check();
 		if(font_tex)
 			fixGrayTransTexture(*tex);
+		// Retail tints the grayscale foreground lamp before alpha blending.
+		// Opaque samples map green 139 -> 208, 152 -> 228 and 163 -> 244.
+		if(name == "gui/misc/ap_dot_front.zar")
+			for(auto &pixel : tex->pixels<IColor>())
+				pixel = IColor(0, min(255, pixel.g * 3 / 2), 0, pixel.a);
 
 		DASSERT(m_device);
 		auto vk_image = EX_PASS(VulkanImage::createAndUpload(**m_device, *tex));

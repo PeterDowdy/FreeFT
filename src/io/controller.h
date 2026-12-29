@@ -211,6 +211,7 @@ class Controller {
 	void requestSaveShot();
 	void updateSaveShot(double time_diff);
 	void submitSaveShot(Canvas2D &frame) const;
+	void addUnitCircles(SceneRenderer &) const;
 	void drawScene(Canvas2D &) const; // map, lighting and fog of war
 	void drawHudLayers(Canvas2D &, IRect viewport) const;
 	bool performSave(const string &slot, string *error = nullptr);
