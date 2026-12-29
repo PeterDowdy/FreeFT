@@ -27,9 +27,9 @@ namespace hud {
 namespace {
 
 	// Exact riveted bay coordinates inside retail gui/back/game_bar_long.zar (1024x128)
-	const FRect s_portrait_bay(381, 44, 453, 122);
-	const FRect s_weapon1_bay(458, 44, 604, 122);
-	const FRect s_weapon2_bay(610, 44, 756, 122);
+	const FRect s_portrait_bay(384, 47, 447, 119);
+	const FRect s_weapon1_bay(458, 50, 600, 121);
+	const FRect s_weapon2_bay(612, 50, 754, 121);
 	const float2 s_hud_sentry_size(29, 22);
 	const float2 s_hud_stance_size(30, 24);
 	const float s_stance_y[] = {48, 72, 97};
@@ -563,9 +563,18 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		HudLayer::onDraw(out);
 	}
 
-	// Reload / aimed badge on the active hand's bay (retail marks the active hand only by its
-	// label brightness, see HudWeapon)
-	if(m_has_living_actor) {
+	if(m_has_living_actor && m_group_icons.empty()) {
+		// The plate belongs to the physical hand. The active weapon widget
+		// moves between the two bays when the player switches hands.
+		const Actor *actor = activeActor();
+		int active = actor ? actor->inventory().activeHand() : 0;
+		for(int hand = 0; hand < 2; ++hand) {
+			if(auto plate = res::getGuiTexture(hand ? "btn/rhand_up" : "btn/lhand_up")) {
+				float light = hand == active ? 1.0f : 0.5f;
+				out.setMaterial({plate, ColorId::white, SimpleBlendingMode::normal});
+				out.addFilledRect(weaponBayRect(hand), FColor(light, light, light, alpha()));
+			}
+		}
 		FRect pri_bay = m_hud_weapon->rect() + r.min();
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		const bool mp_aimed_badge =
