@@ -740,14 +740,12 @@ static FRect charSheetSkillRowRect(const FRect &panel, int idx, int count) {
 static FRect hudCrtRect(float2 vp_size) {
 	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
 	float bar_y = vp_size.y - 128.0f;
-	return FRect(bar_x + 126.0f, bar_y + 18.0f, bar_x + 336.0f, bar_y + 110.0f);
+	return FRect(bar_x + 122.0f, bar_y + 15.0f, bar_x + 336.0f, bar_y + 115.0f);
 }
 
-static FRect hudRadarToggleRect(float2 vp_size) {
-	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-	float bar_y = vp_size.y - 128.0f;
-	return FRect(bar_x + 340.0f, bar_y + 42.0f, bar_x + 378.0f, bar_y + 72.0f);
-}
+// Retail shows the visible 800x472 world in a 102x60 blue rectangle.
+// Use the same projection for drawing and click-to-pan.
+static float radarScale(float zoom) { return zoom * 0.128f; }
 
 static FRect hudRadarZoomInRect(const FRect &crt) {
 	return FRect(crt.ex() - 20.0f, crt.y() + 4.0f, crt.ex() - 4.0f, crt.y() + 20.0f);
@@ -758,15 +756,15 @@ static FRect hudRadarZoomOutRect(const FRect &crt) {
 }
 
 // Retail squad tabs (btn/squad_Up / squad_Dn, 80x30) sit in the recessed slot along the top of
-// the game bar: six tabs fill bar x 347..839 (retail shot 12_mission1_live at 800x600).
+// the game bar: six tabs fill bar x 348..833 (retail shot 12_mission1_live at 800x600).
 static FRect squadTabRect(float2 vp_size, int idx) {
 	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
 	float bar_y = vp_size.y - 128.0f;
 	constexpr float tab_w = 80.0f;
 	constexpr float tab_h = 30.0f;
-	constexpr float step = 82.0f;
-	float x = bar_x + 347.0f + float(idx) * step;
-	float y = bar_y - 2.0f;
+	constexpr float step = 81.0f;
+	float x = bar_x + 348.0f + float(idx) * step;
+	float y = bar_y;
 	return FRect(x, y, x + tab_w, y + tab_h);
 }
 
@@ -5879,8 +5877,10 @@ void Controller::update(double time_diff) {
 								 m_hud->selectedLayer() != hud::layer_none);
 	if(m_accuracy_open && !accuracyGaugeVisible())
 		m_accuracy_open = false;
-	if(auto *panel = m_hud->mainPanel())
+	if(auto *panel = m_hud->mainPanel()) {
 		panel->setSquadSelection(m_selected_pcs);
+		panel->setRadarVisible(m_show_radar_in_crt);
+	}
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
@@ -7088,12 +7088,6 @@ bool Controller::handleMinimapClick(float2 pos) {
 	int2 resolution = m_gfx_device.window_ref->size();
 	float2 vp_size = float2(resolution);
 
-	// Radar toggle button next to portrait in bottom HUD bar
-	if(pointInRect(pos, hudRadarToggleRect(vp_size))) {
-		m_show_radar_in_crt = !m_show_radar_in_crt;
-		return true;
-	}
-
 	if(!m_show_radar_in_crt)
 		return false;
 
@@ -7110,20 +7104,9 @@ bool Controller::handleMinimapClick(float2 pos) {
 		return true;
 	}
 
-	// Click inside isometric CRT radar to pan camera toward clicked offset
-	if(!sp || !sp->isMinimapJammed()) {
-		const Actor *a = m_world->refEntity<Actor>(m_actor_ref);
-		float3 center_w = a ? a->pos() : float3(0.0f, 0.0f, 0.0f);
-		float scale = 1.6f * m_radar_zoom;
-		float2 rel = pos - crt.center();
-		// Inverse of iso_x = (dx - dz)*scale, iso_y = (dx + dz)*0.5*scale
-		float dx_minus_dz = rel.x / max(0.1f, scale);
-		float dx_plus_dz = (rel.y * 2.0f) / max(0.1f, scale);
-		float dx = 0.5f * (dx_plus_dz + dx_minus_dz);
-		float dz = 0.5f * (dx_plus_dz - dx_minus_dz);
-		float3 world_pos(center_w.x + dx, center_w.y, center_w.z + dz);
-		m_view_pos = int2(worldToScreen(world_pos)) - resolution / 2;
-	}
+	// The radar follows the camera. Move the clicked point to the viewport centre.
+	if(!sp || !sp->isMinimapJammed())
+		m_view_pos += int2((pos - crt.center()) / radarScale(m_radar_zoom));
 	return true;
 }
 
@@ -7132,7 +7115,8 @@ bool Controller::handleMinimapClick(float2 pos) {
 bool Controller::hudBarStaysLive() const {
 	if(m_video_player.isPlaying())
 		return false;
-	bool modal_ok = m_hub_modal == HubModal::none || m_hub_modal == HubModal::char_sheet;
+	bool modal_ok = m_hub_modal == HubModal::none || m_hub_modal == HubModal::char_sheet ||
+					m_hub_modal == HubModal::skilldex;
 	bool dialogue_ok = !m_dialogue_open || isPipBoyDialogue();
 	return modal_ok && dialogue_ok;
 }
@@ -7152,6 +7136,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 	auto drawTab = [&](const FRect &card, bool active, Color name_col, const string &name,
 					   bool alive, float hp_frac, FColor tint) {
 		if(auto tex = res::getGuiTexture(active ? "btn/squad_Dn" : "btn/squad_Up")) {
+			if(!active)
+				tint = FColor(tint.r * 0.7f, tint.g * 0.7f, tint.b * 0.7f, tint.a);
 			canvas.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
 			canvas.addFilledRect(card);
 		} else {
@@ -7164,12 +7150,20 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		res::drawText(font, canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
 				  name);
 		if(alive && hp_frac > 0.0f) {
-			FRect hp_bg(card.x() + 8.0f, card.y() + 20.0f * k, card.ex() - 8.0f, card.y() + 24.0f * k);
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.05f, 0.70f, 0.08f, 1.0f) :
-							hp_frac > 0.25f ? FColor(0.90f, 0.75f, 0.15f, 1.0f) :
-											  FColor(0.90f, 0.20f, 0.12f, 1.0f);
-			canvas.addFilledRect(
-				FRect(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey()), hp_col);
+			float x = card.x() + (active ? 7 : 8);
+			float y = card.y() + (active ? 21 : 22) * k;
+			float end = x + 67.0f * hp_frac;
+			FColor col = hp_frac > 0.5f ? FColor(0, 0.67f, 0) :
+						 hp_frac > 0.25f ? FColor(0.90f, 0.75f, 0.15f) : FColor(0.90f, 0.20f, 0.12f);
+			float gain = active ? 1.0f : 0.7f;
+			auto line = [&](float offset, float intensity) {
+				float value = gain * intensity;
+				canvas.addFilledRect(FRect(x, y + offset, end, y + offset + 1),
+									 FColor(col.r * value, col.g * value, col.b * value));
+			};
+			line(-1, 0.7f);
+			line(0, 1.0f);
+			line(1, 0.7f);
 		}
 	};
 	const Color tab_yellow(215, 205, 100), tab_dead(200, 80, 70);
@@ -7247,7 +7241,7 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		if(name.size() > 8)
 			name = name.substr(0, 8);
 		Color name_col = !alive ? tab_dead : is_active ? Color(255, 240, 130) : tab_yellow;
-		drawTab(card, is_active, name_col, name, alive, hp_frac, tint);
+		drawTab(card, selected, name_col, name, alive, hp_frac, tint);
 		FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
 						 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
 						 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
@@ -7280,7 +7274,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 
 	canvas.setScissorRect(IRect(sx0, sy0, sx1, sy1));
 	canvas.setMaterial({});
-	canvas.addFilledRect(crt, FColor(0.01f, 0.04f, 0.01f, 0.96f));
+	canvas.addFilledRect(crt, FColor(0, 0, 0, 1));
 
 	if(sp && sp->isMinimapJammed()) {
 		double t = m_world->currentTime();
@@ -7297,17 +7291,16 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 	}
 
 	const Actor *active_pc = m_world->refEntity<Actor>(m_actor_ref);
-	float3 center_w = active_pc ? active_pc->pos() : float3(0.0f, 0.0f, 0.0f);
-	float scale = 1.6f * m_radar_zoom;
-	float max_r = 95.0f / max(0.4f, m_radar_zoom);
-	float max_r_sq = max_r * max_r;
-	float2 crt_center = crt.center();
+	const float scale = radarScale(m_radar_zoom);
+	const float2 view_center = float2(m_view_pos) + vp_size * 0.5f - float2(0, 64 / m_camera_zoom);
+	const float elevation = active_pc ? active_pc->pos().y : 0.0f;
+	const float2 center = screenToWorld(view_center + float2(0, 7 * elevation));
+	const float3 center_w(center.x, elevation, center.y);
+	const float max_r = 0.16f * max(crt.width(), crt.height()) / scale;
+	const float max_r_sq = max_r * max_r;
 
 	auto toRadar = [&](float wx, float wz) -> float2 {
-		float dx = wx - center_w.x;
-		float dz = wz - center_w.z;
-		return float2(crt_center.x + (dx - dz) * scale,
-					  crt_center.y + (dx + dz) * 0.5f * scale);
+		return crt.center() + (worldToScreen(float3(wx, elevation, wz)) - view_center) * scale;
 	};
 
 	auto fowStateAt = [&](float wx, float wz) -> uint8_t {
@@ -7318,22 +7311,12 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		return m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
 	};
 
-	// Subtle isometric gridlines
-	FColor grid_col(0.07f, 0.22f, 0.09f, 0.42f);
-	for(int g = -3; g <= 3; g++) {
-		float off = float(g) * 16.0f;
-		canvas.addSegment(toRadar(center_w.x + off, center_w.z - 64.0f),
-						  toRadar(center_w.x + off, center_w.z + 64.0f), grid_col);
-		canvas.addSegment(toRadar(center_w.x - 64.0f, center_w.z + off),
-						  toRadar(center_w.x + 64.0f, center_w.z + off), grid_col);
-	}
-
-	// Green isometric wireframe wall segments from TileMap
-	FColor wall_col(0.16f, 0.78f, 0.22f, 0.88f);
+	// Draw explored scenery on black. Leave unexplored tiles and hidden actors out.
+	FColor wall_col(0, 1, 0, 1);
 	int tcount = m_world->tileCount();
 	for(int i = 0; i < tcount; i++) {
 		const auto *desc = m_world->refTileDesc(i);
-		if(!desc || !desc->ptr || !(desc->flags & Flags::wall_tile))
+		if(!desc || !desc->ptr || !(desc->flags & (Flags::wall_tile | Flags::object_tile)))
 			continue;
 		const FBox &bb = desc->bbox;
 		float3 c = bb.center();
@@ -7343,6 +7326,12 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			continue;
 		if(fowStateAt(c.x, c.z) == 0)
 			continue;
+		if(desc->flags & Flags::object_tile) {
+			float2 mid = toRadar(c.x, c.z);
+			float radius = clamp((bb.width() + bb.depth()) * scale, 1.0f, 8.0f);
+			canvas.addFilledEllipse(mid, float2(radius, radius * 0.5f), FColor(0, 0.394f, 0), 4);
+			continue;
+		}
 		float2 p0, p1;
 		if(bb.width() >= bb.depth()) {
 			p0 = toRadar(bb.min().x, c.z);
@@ -7409,9 +7398,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			if(!act || act->isDead())
 				continue;
 			float2 pt = toRadar(act->pos().x, act->pos().z);
-			canvas.addFilledEllipse(pt, float2(2.8f, 2.8f), FColor(0.35f, 1.0f, 0.42f, 1.0f), 10);
-			if(act->ref() == m_actor_ref)
-				canvas.addEllipse(pt, float2(4.8f, 4.8f), FColor(1.0f, 0.94f, 0.42f, 0.98f), 12);
+			canvas.addFilledEllipse(pt, float2(3.1f, 3.1f), FColor(1, 1, 1), 12);
 		}
 	} else if(active_pc && !active_pc->isDead()) {
 		float2 pt = toRadar(active_pc->pos().x, active_pc->pos().z);
@@ -7419,7 +7406,10 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		canvas.addEllipse(pt, float2(4.8f, 4.8f), FColor(1.0f, 0.94f, 0.42f, 0.98f), 12);
 	}
 
-	// Compact '+' and '-' zoom buttons in top-right of CRT
+	float2 half = (vp_size - float2(0, 128)) * (0.5f * scale / m_camera_zoom);
+	canvas.addRect(FRect(crt.center() - half, crt.center() + half), FColor(0, 0, 1));
+
+	// Keep pointer zoom accessible without permanently obscuring the map.
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect zin = hudRadarZoomInRect(crt);
 	FRect zout = hudRadarZoomOutRect(crt);
@@ -7432,8 +7422,10 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		res::drawText(small_font, canvas, r,
 						{Color(80, 255, 95), ColorId::black, HAlign::center, VAlign::center}, sym);
 	};
-	drawZoomBtn(zin, "+");
-	drawZoomBtn(zout, "-");
+	if(pointInRect(mpos, crt)) {
+		drawZoomBtn(zin, "+");
+		drawZoomBtn(zout, "-");
+	}
 	canvas.setScissorRect(none);
 }
 

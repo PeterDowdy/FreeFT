@@ -250,8 +250,8 @@ void Hud::onResize(const int2 &window_size) {
 				float oy = floor((main_rect.y() - layer_rect.height()) * 0.5f);
 				layer->setPos(float2(ox, max(16.0f, oy)));
 			} else if(l == layer_inventory) {
-				layer->setPos(float2(max(12.0f, bar_x),
-									 main_rect.y() - layer_rect.height() - layer_spacing));
+				layer->setPos(float2(max(0.0f, bar_x + 112.0f),
+									 max(0.0f, main_rect.y() - layer_rect.height())));
 			} else {
 				layer->setPos(
 					float2(popup_x, main_rect.y() - layer_rect.height() - layer_spacing));
@@ -277,8 +277,8 @@ void Hud::onLayout() {
 		if(l == layer_inventory) {
 			FRect layer_rect = layer->targetRect();
 			float bar_x = floor((float(m_window_size.x) - s_hud_main_panel_size.x) * 0.5f);
-			layer->setPos(float2(max(12.0f, bar_x),
-								 max(8.0f, main_panel_pos.y - layer_rect.height() - 4.0f)));
+			layer->setPos(float2(max(0.0f, bar_x + 112.0f),
+								 max(0.0f, main_panel_pos.y - layer_rect.height())));
 			continue;
 		}
 		layer->fitRectToChildren(float2(365.0f, 160.0f), true);

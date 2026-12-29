@@ -19,6 +19,7 @@ class HudMainPanel : public HudLayer {
 	FRect weaponBayRect(int hand) const;
 	~HudMainPanel();
 
+	void setRadarVisible(bool visible);
 	void setSquadSelection(const vector<int> &selection) { m_selection = selection; }
 	void setCurrentLayer(int layer_id);
 	void setCanShowLayer(int layer_id, bool can_show);

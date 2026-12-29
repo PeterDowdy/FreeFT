@@ -223,12 +223,11 @@ void HudItemButton::onUpdate(double time_diff) {
 HudInventory::HudInventory(const FRect &target_rect)
 	: HudLayer(target_rect), m_row_offset(0) {
 	setTitle("");
-	setBackTexture("back/lequip");
 
-	// Dock 2x6 item grid cleanly inside the left recessed bay of back/lequip.zar (401x472)
+	// Dock 2x10 item grid cleanly inside the left recessed bay of back/lequip.zar (401x472)
 	for(int y = 0; y < s_grid_size.y; y++)
 		for(int x = 0; x < s_grid_size.x; x++) {
-			float2 pos(26.0f + x * (s_item_size.x + 2.0f), 46.0f + y * s_item_size.y);
+			float2 pos(22.0f + x * s_item_size.x, 46.0f + y * s_item_size.y);
 			PHudItemButton item(new HudItemButton(FRect(pos, pos + s_item_size)));
 
 			attach(item);
@@ -237,7 +236,7 @@ HudInventory::HudInventory(const FRect &target_rect)
 
 	// Retail r3_inv / 15_mission1_inventory: DONE is a btn/med plate with the red lamp
 	m_button_done =
-		make_shared<HudClickButton>(FRect(float2(214.0f, 425.0f), float2(339.0f, 451.0f)));
+		make_shared<HudClickButton>(FRect(float2(220.0f, 432.0f), float2(345.0f, 457.0f)));
 	m_button_done->setLabel(locale::get("genericGui_done", "DONE"));
 	m_button_done->setRetailTextures("btn/med/7", "btn/med/up", "btn/med/dn", true);
 	attach(m_button_done);
@@ -296,7 +295,7 @@ FRect HudInventory::crtRect() const {
 
 FRect HudInventory::armourSlotRect() const {
 	FRect r = rect();
-	return FRect(r.x() + 222.0f, r.y() + 330.0f, r.x() + 356.0f, r.y() + 386.0f);
+	return FRect(r.x() + 222.0f, r.y() + 338.0f, r.x() + 356.0f, r.y() + 394.0f);
 }
 
 bool HudInventory::matchesFilter(const Item &item) const {
@@ -718,7 +717,7 @@ void HudInventory::onLayout() {
 	}
 
 	if(m_button_done) {
-		m_button_done->setPos(float2(214.0f, 425.0f));
+		m_button_done->setPos(float2(220.0f, 432.0f));
 		m_button_done->setVisible(canShow(), false);
 	}
 
@@ -727,8 +726,8 @@ void HudInventory::onLayout() {
 
 	m_button_up->setGreyed(m_row_offset == 0);
 	m_button_down->setGreyed(m_row_offset >= m_max_row_offset);
-	m_button_up->setVisible(!m_entries.empty());
-	m_button_down->setVisible(!m_entries.empty());
+	m_button_up->setVisible(m_max_row_offset > 0, false);
+	m_button_down->setVisible(m_max_row_offset > 0, false);
 }
 
 void HudInventory::onUpdate(double time_diff) {
@@ -799,7 +798,7 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 
 	// Retail CRT type is ~10 px: liberation_16 drawn at 2/3 scale
 	const float k = res::textScale(0.66f);
-	Color crt_col(110, 235, 110, (u8)(255 * a));
+	Color crt_col(60, 248, 0, (u8)(255 * a));
 	Color crt_shadow(0, 0, 0, (u8)(160 * a));
 	auto text = [&](float x, float y, const string &str, bool right = false) {
 		float tw = right ? float(small_font.evalExtents(str).width()) * k : 0.0f;
@@ -820,8 +819,8 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	if(sp)
 		if(const PlayableCharacter *pc = sp->pc(sp->findPC(actor->ref())))
 			name = pc->character().name();
-	text(216.0f, 32.0f, name);
-	rule(45.0f);
+	text(216.0f, 34.0f, name);
+	rule(46.0f);
 
 	// Green figure: the soldier's own standing sprite tinted like the CRT
 	FRect fig(r.x() + 216.0f, r.y() + 50.0f, r.x() + 296.0f, r.y() + 134.0f);
@@ -839,16 +838,23 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 			scale = min(scale, 1.5f);
 			sz *= scale;
 			float2 pos = (float2)(int2)(fig.center() - sz * 0.5f);
-			out.setMaterial({tex, (IColor)FColor(0.35f, 1.0f, 0.40f, a),
-							 SimpleBlendingMode::normal});
-			out.addFilledRect(FRect(pos, pos + sz), uv);
+			// Modulate the sprite itself so transparent pixels leave the CRT untouched.
+			out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			for(int row = 0; row < int(sz.y); row++) {
+				float v = uv.y() + uv.height() * row / sz.y;
+				FRect strip(uv.x(), v, uv.ex(), v + uv.height() / sz.y);
+				float y = pos.y + row;
+				FColor tint(0.22f, row % 2 ? 1.0f : 0.45f, 0.05f, a);
+				FColor colors[] = {tint, tint, tint, tint};
+				out.addFilledRect(FRect(pos.x, y, pos.x + sz.x, y + 1), strip, colors);
+			}
 			out.setMaterial({});
 		}
 	}
 	static const char *s_stat_labels[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
 	for(int i = 0; i < 7; i++) {
-		text(316.0f, 54.0f + i * 10.5f, s_stat_labels[i]);
-		text(356.0f, 54.0f + i * 10.5f, stdFormat("%d", special[i]), true);
+		text(316.0f, 58.0f + i * 10.0f, s_stat_labels[i]);
+		text(352.0f, 58.0f + i * 10.0f, stdFormat("%d", special[i]), true);
 	}
 	text(218.0f, 138.0f, "Hit Points:");
 	text(362.0f, 138.0f, stdFormat("%d/%d", actor->hitPoints(), max_hp), true);
@@ -876,7 +882,14 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 }
 
 void HudInventory::onDraw(Canvas2D &out) const {
-	HudLayer::onDraw(out);
+	// The retail equipment panel contains its own shading and border.
+	if(auto panel = res::getGuiTexture("back/lequip")) {
+		out.setMaterial({panel, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(rect());
+		out.setMaterial({});
+	} else {
+		HudLayer::onDraw(out);
+	}
 
 	if(canShow() && m_font) {
 		const Actor *actor = m_pc_controller->actor();
@@ -949,10 +962,10 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			}
 			FRect arm_rect = armourSlotRect();
 			// Retail (15_mission1_inventory, r3_inv): gold stencil ARMOR centred on the lequip
-			// plate (centre y 309), the armour picture below it (centre y 358)
+			// plate (centre y 317), the armour picture below it (centre y 366)
 			res::getFont("transformers_20")
 				.draw(out,
-					  FRect(arm_rect.x(), rect().y() + 297.0f, arm_rect.ex(), rect().y() + 321.0f),
+					  FRect(arm_rect.x(), rect().y() + 305.0f, arm_rect.ex(), rect().y() + 329.0f),
 					  {(IColor)mulAlpha(FColor(0.88f, 0.75f, 0.30f, 1.0f), a),
 					   (IColor)mulAlpha(ColorId::black, a), HAlign::center, VAlign::center},
 					  "ARMOR");
@@ -1015,11 +1028,10 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				out.setMaterial({});
 			}
 			const char *fname = s_filter_names[clamp((int)m_filter, 0, (int)InvFilter::count - 1)];
-			res::drawText(small_font, out, float2(fbar.x() + 8.0f, fbar.y() + 4.0f),
+			res::drawText(small_font, out, float2(fbar.x() + 13.0f, fbar.y() + 7.0f),
 							{Color(65, 235, 75, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
 							fname);
-			// Crisp stepped downward triangle dropdown glyph
-			{
+			if(fhover) {
 				float tri_cx = floor(fbar.ex() - 12.0f);
 				float tri_y = floor(fbar.center().y - 2.0f);
 				FColor tri_shadow(0.0f, 0.0f, 0.0f, 0.85f * a);
