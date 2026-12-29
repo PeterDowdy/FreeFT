@@ -90,7 +90,7 @@ namespace {
 		"Sentry Mode Aggressive (/)",
 	};
 
-	// Sentry buttons: LMB selects the mode, RMB cycles the accuracy threshold
+	// Sentry buttons: LMB selects the mode, RMB opens the accuracy threshold
 	// (help_text right_accuracy "Right Click - Set accuracy threshold").
 	class HudSentryButton : public HudRadioButton {
 	  public:
@@ -98,13 +98,22 @@ namespace {
 
 	  protected:
 		bool onInput(const InputEvent &event) override {
-			if(!isGreyed() && event.mouseButtonDown(InputButton::right) && isMouseOver(event)) {
-				playSound(m_click_sound);
-				handleEvent(this, HudEvent::sentry_threshold, m_id);
+			if(event.mouseButtonDown(InputButton::right)) {
+				m_armed = isVisible() && !isGreyed() && isMouseOver(event);
+				if(m_armed)
+					return true;
+			}
+			if(event.mouseButtonUp(InputButton::right) && m_armed) {
+				m_armed = false;
+				if(isVisible() && !isGreyed() && isMouseOver(event)) {
+					playSound(m_click_sound);
+					handleEvent(this, HudEvent::sentry_threshold, m_id);
+				}
 				return true;
 			}
 			return HudRadioButton::onInput(event);
 		}
+		bool m_armed = false;
 	};
 
 	// Invisible hover zone that only carries a tooltip (e.g. the AP pip strip).
@@ -659,7 +668,7 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 
 	// The 800-wide retail bar is centred in game_bar_long. Its first 8x8 lamp
 	// starts at (368, 34) in the inner bar, with one pixel between lamps.
-	if(m_has_living_actor && m_ap_front && m_ap_back) {
+	if(m_group_icons.empty() && m_has_living_actor && m_ap_front && m_ap_back) {
 		const int count = clamp(m_max_ap, 0, 29);
 		for(int i = 0; i < count; i++) {
 			const auto &lamp = i < m_cur_ap ? m_ap_front : m_ap_back;
@@ -672,12 +681,20 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 
 	// Retail WGameBar (0x47ef33 / 0x47f420 / 0x4803a0): with no living unit selected the
 	// game_bar_panel picture (389x97) covers the unit-info area at (bar_x + 261, 29)
-	if(!m_has_living_actor && m_panel_tex) {
+	if((!m_has_living_actor || !m_group_icons.empty()) && m_panel_tex) {
 		FRect panel = FRect(float2(373.0f, 29.0f), float2(373.0f, 29.0f) +
 													   float2(m_panel_tex->size2D())) +
 					  r.min();
 		out.setMaterial({m_panel_tex, ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(panel, FColor(1.0f, 1.0f, 1.0f, alpha()));
+		for(int i = 0; i < min(6, int(m_group_icons.size())); i++) {
+			if(!m_group_icons[i])
+				continue;
+			float2 pos = r.min() + float2(403 + 57 * i, 47);
+			out.setMaterial({m_group_icons[i], Color(110, 255, 47), SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(pos, pos + float2(49, 65)));
+			drawPortraitScanlines(out, FRect(pos, pos + float2(49, 65)), alpha());
+		}
 		out.setMaterial({});
 	}
 }
@@ -710,7 +727,13 @@ void HudMainPanel::onUpdate(double time_diff) {
 	// mp29: 0x4803a0 shows the sentry buttons outside TB / ITB, the overwatch button in it
 	bool tb = sp ? (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb) :
 				   dm && dm->isTurnBased();
+	int threshold = sp ? sp->sentryThreshold(sp->activePCIndex()) :
+					dm && m_pc_controller ?
+						sentryThresholdPercent(dm->sentryView(m_pc_controller->pc().entityRef()).threshold) : 33;
+	FColor tint = threshold >= 95 ? FColor(0.7f, 1, 0) : threshold >= 66 ? FColor(0.74f, 0.74f, 0) :
+				  threshold >= 33 ? FColor(0.83f, 0.47f, 0) : FColor(1, 0, 0);
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
+		m_hud_ai_stances[n]->setIconTint(n == ai_idx ? tint : FColor(1, 1, 1));
 		m_hud_ai_stances[n]->setVisible(!tb, false);
 		m_hud_ai_stances[n]->setEnabled(n == ai_idx);
 	}
@@ -721,9 +744,17 @@ void HudMainPanel::onUpdate(double time_diff) {
 	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;
 	m_has_living_actor = actor && !actor->isDead();
 	// The unit-info widgets give way to game_bar_panel (see onDraw)
-	m_hud_char_icon->setVisible(m_has_living_actor, false);
-	m_hud_weapon->setVisible(m_has_living_actor, false);
-	m_hud_weapon2->setVisible(m_has_living_actor, false);
+	m_group_icons.clear();
+	if(sp && m_selection.size() > 1) {
+		for(int idx : m_selection)
+			if(idx >= 0 && idx < sp->pcCount())
+				if(auto *pc = sp->pcAt(idx))
+					m_group_icons.push_back(pc->character().icon());
+	}
+	bool single = m_has_living_actor && m_group_icons.empty();
+	m_hud_char_icon->setVisible(single, false);
+	m_hud_weapon->setVisible(single, false);
+	m_hud_weapon2->setVisible(single, false);
 
 	int stance = m_pc_controller ? m_pc_controller->targetStance() : -1;
 	if(actor && actor->isDead())

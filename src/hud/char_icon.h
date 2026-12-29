@@ -9,6 +9,8 @@
 
 namespace hud {
 
+void drawPortraitScanlines(Canvas2D &, FRect rect, float alpha);
+
 class HudCharIcon : public HudButton {
   public:
 	HudCharIcon(const FRect &target_rect);

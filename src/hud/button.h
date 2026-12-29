@@ -51,6 +51,7 @@ class HudButton : public HudWidget {
 							   float alpha = 1.0f, float clamp_min_x = -1e9f,
 							   float clamp_max_x = 1e9f);
 
+	void setIconTint(FColor tint) { m_icon_tint = tint; }
 	void setIcon(HudIcon icon) { m_icon_id = icon; }
 	void setAccelerator(int accel) { m_accelerator = accel; }
 	void setRetailTextures(const char *back_tex, const char *up_tex, const char *dn_tex,
@@ -64,6 +65,7 @@ class HudButton : public HudWidget {
 
 	PVImageView m_icons_tex;
 	Maybe<HudIcon> m_icon_id;
+	FColor m_icon_tint = FColor(1, 1, 1);
 	string m_retail_back_tex;
 	string m_retail_up_tex;
 	string m_retail_dn_tex;

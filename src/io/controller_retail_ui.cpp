@@ -583,7 +583,7 @@ void Controller::retailEndCharacterTurn() {
 }
 
 bool Controller::handleRetailHotkey(const InputEvent &event) {
-	if(handleEndTurnPanelInput(event) || handleAccuracyGaugeInput(event))
+	if(handleEndTurnPanelInput(event))
 		return true;
 	if(event.type() != InputEventType::key_down)
 		return false;

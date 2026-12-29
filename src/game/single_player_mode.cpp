@@ -6358,13 +6358,9 @@ int SinglePlayerMode::sentryThreshold(int pc_index) const {
 																		  it->second.sentry_threshold);
 }
 
-void SinglePlayerMode::cycleSentryThreshold(int pc_index) {
-	if(const PlayableCharacter *p = pcAt(pc_index)) {
-		SoldierRPG &rpg = soldierRPG(p->character().name());
-		rpg.sentry_threshold = (rpg.sentry_threshold + 1) % sentry_threshold_count;
-		pushToast(p->character().name() + " sentry accuracy threshold: " +
-				  std::to_string(sentryThresholdPercent(rpg.sentry_threshold)) + "%");
-	}
+void SinglePlayerMode::setSentryThreshold(int pc_index, int level) {
+	if(const PlayableCharacter *p = pcAt(pc_index))
+		soldierRPG(p->character().name()).sentry_threshold = clamp(level, 0, sentry_threshold_count - 1);
 }
 
 bool SinglePlayerMode::sentryAlert(int pc_index) const {
