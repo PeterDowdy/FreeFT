@@ -30,12 +30,14 @@ namespace {
 	const FRect s_portrait_bay(381, 44, 453, 122);
 	const FRect s_weapon1_bay(458, 44, 604, 122);
 	const FRect s_weapon2_bay(610, 44, 756, 122);
-	const float2 s_hud_stance_size(25, 23);
+	const float2 s_hud_sentry_size(29, 22);
+	const float2 s_hud_stance_size(30, 24);
+	const float s_stance_y[] = {48, 72, 97};
 
 	// 5 stacked retail metal buttons (SKL, INV, CHR, PIP, MNU) in right bay
-	const float2 s_right_btn_origin(842.0f, 8.0f);
-	const float2 s_right_btn_size(60.0f, 21.0f);
-	const float s_right_btn_gap = 2.0f;
+	const float2 s_right_btn_origin(856.0f, 7.0f);
+	const float2 s_right_btn_size(49.0f, 22.0f);
+	const float s_right_btn_gap = 1.0f;
 
 	enum RightButtonAction {
 		rbtn_skilldex = 100,
@@ -132,83 +134,6 @@ namespace {
 
 	static bool s_mp_aimed = false;
 
-	class HudBayIconButton : public HudClickButton {
-	  public:
-		enum class IconKind { radar, log };
-
-		HudBayIconButton(const FRect &rect, IconKind kind)
-			: HudClickButton(rect), m_kind(kind) {
-			setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
-		}
-
-		void onDraw(Canvas2D &out) const override {
-			HudClickButton::onDraw(out);
-			FRect r = this->rect();
-			float a = alpha();
-			bool active = isEnabled() || isHighlighted();
-
-			FRect inner = r.inset(float2(4.0f, 4.0f));
-			FColor bg_col = active ? FColor(0.04f, 0.14f, 0.05f, 0.94f * a) :
-									 FColor(0.02f, 0.08f, 0.03f, 0.92f * a);
-			FColor border_col = active ? FColor(0.42f, 0.96f, 0.46f, 0.96f * a) :
-										 FColor(0.22f, 0.68f, 0.26f, 0.90f * a);
-
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(inner, bg_col);
-			out.addRect(inner, border_col);
-
-			if(m_kind == IconKind::radar) {
-				// Crisp green radar grid + blips
-				FColor grid_col = active ? FColor(0.28f, 0.84f, 0.34f, 0.85f * a) :
-										   FColor(0.18f, 0.62f, 0.22f, 0.78f * a);
-				float cx = floor(inner.center().x);
-				float cy = floor(inner.center().y);
-				float qx1 = floor(inner.x() + inner.width() * 0.28f);
-				float qx2 = floor(inner.x() + inner.width() * 0.72f);
-				float qy1 = floor(inner.y() + inner.height() * 0.30f);
-				float qy2 = floor(inner.y() + inner.height() * 0.70f);
-
-				// Vertical & horizontal grid lines
-				out.addFilledRect(FRect(cx, inner.y() + 1.0f, cx + 1.0f, inner.ey() - 1.0f),
-								  grid_col);
-				out.addFilledRect(FRect(inner.x() + 1.0f, cy, inner.ex() - 1.0f, cy + 1.0f),
-								  grid_col);
-				out.addFilledRect(FRect(qx1, inner.y() + 1.0f, qx1 + 1.0f, inner.ey() - 1.0f),
-								  mulAlpha(grid_col, 0.55f));
-				out.addFilledRect(FRect(qx2, inner.y() + 1.0f, qx2 + 1.0f, inner.ey() - 1.0f),
-								  mulAlpha(grid_col, 0.55f));
-				out.addFilledRect(FRect(inner.x() + 1.0f, qy1, inner.ex() - 1.0f, qy1 + 1.0f),
-								  mulAlpha(grid_col, 0.55f));
-				out.addFilledRect(FRect(inner.x() + 1.0f, qy2, inner.ex() - 1.0f, qy2 + 1.0f),
-								  mulAlpha(grid_col, 0.55f));
-
-				// Bright radar blips
-				FColor blip_col(0.60f, 1.0f, 0.62f, 0.98f * a);
-				out.addFilledRect(FRect(cx - 1.0f, cy - 1.0f, cx + 1.0f, cy + 1.0f), blip_col);
-				out.addFilledRect(FRect(qx2 - 2.0f, qy1 - 1.0f, qx2, qy1 + 1.0f), blip_col);
-				out.addFilledRect(FRect(qx1, qy2, qx1 + 2.0f, qy2 + 2.0f),
-								  FColor(1.0f, 0.85f, 0.30f, 0.95f * a));
-			} else {
-				// Crisp document / message log lines
-				FColor line_col = active ? FColor(0.55f, 1.0f, 0.58f, 0.96f * a) :
-										   FColor(0.36f, 0.88f, 0.40f, 0.90f * a);
-				float lx = inner.x() + 2.5f;
-				float max_w = max(4.0f, inner.width() - 5.0f);
-				static const float s_fracs[4] = {0.92f, 0.72f, 0.96f, 0.62f};
-				float ly = floor(inner.y() + 2.5f);
-				for(int i = 0; i < 4; i++) {
-					float lw = floor(max_w * s_fracs[i]);
-					out.addFilledRect(FRect(lx, ly, lx + lw, ly + 1.5f), line_col);
-					ly += 3.0f;
-				}
-			}
-			out.setMaterial({});
-		}
-
-	  private:
-		IconKind m_kind;
-	};
-
 	class HudTooltipOverlay : public HudWidget {
 	  public:
 		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) {}
@@ -269,51 +194,49 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
 	m_hud_weapon2 = make_shared<HudWeapon>(s_weapon2_bay);
 
-	// Stacked retail Radar / Log icon buttons left of the portrait bay (x=351..377, y=42..92)
-	m_btn_radar = make_shared<HudBayIconButton>(FRect(351.0f, 42.0f, 377.0f, 66.0f),
-												HudBayIconButton::IconKind::radar);
+	// Both selectors use the original 28x30 buttons beside the map.
+	m_btn_radar = make_shared<HudButton>(FRect(345, 49, 373, 79));
+	m_btn_radar->setRetailTextures(nullptr, "btn/Map_Up", "btn/Map_Dn");
 	m_btn_radar->setTooltip(locale::helpText("mmmap", "Minimap (Numpad Enter)").c_str());
-	m_btn_log = make_shared<HudBayIconButton>(FRect(351.0f, 68.0f, 377.0f, 92.0f),
-											  HudBayIconButton::IconKind::log);
+	m_btn_log = make_shared<HudButton>(FRect(345, 79, 373, 109));
+	m_btn_log->setRetailTextures(nullptr, "btn/Text_Up", "btn/Text_Dn");
 	m_btn_log->setTooltip(locale::helpText("mmtext", "Text Log (Numpad Enter)").c_str());
 
-	// 3 Vault-Boy AI Aggression buttons (Aggressive / Defensive / Passive) on LEFT at x=767
+	// Off, defensive, aggressive
 	{
-		float y = 45.0f;
 		for(int n = 0; n < 3; n++) {
-			FRect sr(float2(767.0f, y), float2(767.0f, y) + s_hud_stance_size);
+			float2 pos(763, s_stance_y[n]);
+			FRect sr(pos, pos + s_hud_sentry_size);
 			PHudButton btn(new HudSentryButton(sr, n, 2));
 			btn->setIcon(s_ai_stance_icons[n]);
 			btn->setTooltip(locale::helpText(s_ai_stance_help_keys[n], s_ai_stance_tooltips[n]).c_str());
 			m_hud_ai_stances.push_back(std::move(btn));
-			y += s_hud_stance_size.y + 3.0f;
 		}
 		// mp29: the overwatch button sits where Sentry Off is (0x47f420 moves +0x19b and +0x1a7
 		// to the same spot); the game bar update 0x4803a0 shows it only in TB / ITB
 		// (world+0x427 1 / 2) and the sentry buttons only outside, SP and MP alike
 		m_hud_overwatch = make_shared<HudClickButton>(
-			FRect(float2(767.0f, 45.0f), float2(767.0f, 45.0f) + s_hud_stance_size), 3);
+			FRect(float2(763, 48), float2(763, 48) + s_hud_sentry_size), 3);
 		m_hud_overwatch->setIcon(HudIcon::overwatch);
 		m_hud_overwatch->setTooltip(
 			locale::helpText("overwatch", "Enter Overwatch Mode (/)").c_str());
 		m_hud_overwatch->setVisible(false, false);
 	}
 
-	// 3 Posture buttons (Stand / Crouch / Prone) on RIGHT at x=799
+	// Stand, crouch, prone
 	{
-		float y = 45.0f;
 		for(int n = 0; n < arraySize(s_stance_buttons); n++) {
-			FRect sr(float2(799.0f, y), float2(799.0f, y) + s_hud_stance_size);
+			float2 pos(801, s_stance_y[n]);
+			FRect sr(pos, pos + s_hud_stance_size);
 			PHudButton stance(new HudRadioButton(sr, (int)s_stance_buttons[n].stance_id, 1));
 			stance->setIcon(s_stance_buttons[n].icon_id);
 			stance->setTooltip(
 				locale::helpText(s_stance_buttons[n].help_key, s_stance_buttons[n].tooltip).c_str());
 			m_hud_stances.push_back(std::move(stance));
-			y += s_hud_stance_size.y + 3.0f;
 		}
 	}
 
-	// 5 Stacked Retail Metal Buttons (SKL, INV, CHR, PIP, MNU) at x=842
+	// 5 Stacked Retail Metal Buttons (SKL, INV, CHR, PIP, MNU) at x=856
 	{
 		float y = s_right_btn_origin.y;
 		for(int n = 0; n < arraySize(s_right_buttons); n++) {
@@ -357,7 +280,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		bool is_sp = m_world && m_world->mode() == World::Mode::single_player;
 
 		if(source == m_btn_radar.get() || source == m_btn_log.get()) {
-			handleEvent(HudEvent::toggle_radar);
+			if(!source->isEnabled())
+				handleEvent(HudEvent::toggle_radar);
 			return true;
 		}
 
@@ -615,6 +539,11 @@ void HudMainPanel::applyCompactButtonStyle() {
 		m_btn_log->setStyle(btn_style);
 }
 
+void HudMainPanel::setRadarVisible(bool visible) {
+	m_btn_radar->setEnabled(visible, false);
+	m_btn_log->setEnabled(!visible, false);
+}
+
 void HudMainPanel::setTooltipsSuppressed(bool suppressed) {
 	m_tooltips_suppressed = suppressed;
 	if(auto *overlay = dynamic_cast<HudTooltipOverlay *>(m_tooltip_overlay.get()))
@@ -632,15 +561,6 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.addFilledRect(r);
 	} else {
 		HudLayer::onDraw(out);
-	}
-
-	// Dark recessed housing behind stacked Radar / Log icon buttons (covers stray white bar on game_bar_long.zar)
-	if(m_btn_radar && m_btn_radar->isVisible()) {
-		FRect housing = FRect(350.0f, 41.0f, 378.0f, 93.0f) + r.min();
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(housing, FColor(0.09f, 0.10f, 0.08f, 0.96f * alpha()));
-		out.addRect(housing, FColor(0.28f, 0.25f, 0.18f, 0.90f * alpha()));
-		out.setMaterial({});
 	}
 
 	// Reload / aimed badge on the active hand's bay (retail marks the active hand only by its

@@ -61,7 +61,7 @@ static PImageButton makeButton(const int2 &pos, const char *title, int id = 0) {
 
 	const char *font = (title && strlen(title) >= 14) ? "transformers_20" : "transformers_30";
 	ImageButtonProto proto(back_name, "btn/big/Up", "btn/big/Dn", font,
-						   FRect(0.20f, 0.05f, 0.98f, 0.95f));
+						   FRect(58.0f / 240.0f, 0.075f, 0.98f, 0.975f));
 	proto.sound_name = "butn_bigred";
 	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
 }
@@ -2568,7 +2568,7 @@ void MainMenuLoop::rebuildMenuButtons() {
 	m_menu_buttons.clear();
 
 	auto addBtn = [&](int y_off, const char *label, int id) {
-		auto btn = makeButton(m_back_rect.min() + int2(540, y_off), label, id);
+		auto btn = makeButton(m_back_rect.min() + int2(550, y_off), label, id);
 		attach(btn);
 		m_menu_buttons.push_back(std::move(btn));
 	};
