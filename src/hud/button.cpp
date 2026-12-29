@@ -164,7 +164,7 @@ void HudButton::onDraw(Canvas2D &out) const {
 		PVImageView retail_tex = res::getGuiTexture(pressed ? info.dn_tex : info.up_tex);
 		if(retail_tex) {
 			FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
-										FColor(1.0f, 1.0f, 1.0f, alpha());
+										mulAlpha(m_icon_tint, alpha());
 			out.setMaterial({retail_tex, IColor(tint), SimpleBlendingMode::normal});
 			out.addFilledRect(rect);
 			if(m_icon_id == HudIcon::close) {

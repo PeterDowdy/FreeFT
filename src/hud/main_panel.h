@@ -19,6 +19,7 @@ class HudMainPanel : public HudLayer {
 	FRect weaponBayRect(int hand) const;
 	~HudMainPanel();
 
+	void setSquadSelection(const vector<int> &selection) { m_selection = selection; }
 	void setCurrentLayer(int layer_id);
 	void setCanShowLayer(int layer_id, bool can_show);
 	void applyCompactButtonStyle();
@@ -32,6 +33,8 @@ class HudMainPanel : public HudLayer {
 	void onUpdate(double time_diff) override;
 	void onDraw(Canvas2D &out) const override;
 
+	vector<int> m_selection;
+	vector<PVImageView> m_group_icons;
 	PVImageView m_bar_tex, m_panel_tex;
 	PVImageView m_ap_front, m_ap_back;
 	PHudWeapon m_hud_weapon;

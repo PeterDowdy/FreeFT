@@ -784,7 +784,7 @@ class SinglePlayerMode : public GameMode {
 	void setSentryMode(int pc_index, SentryMode mode);
 	// Accuracy threshold % below which the sentry won't fire (95/66/33/1).
 	int sentryThreshold(int pc_index) const;
-	void cycleSentryThreshold(int pc_index);
+	void setSentryThreshold(int pc_index, int level);
 	bool sentryAlert(int pc_index) const;
 	void cycleSquadStance();
 	static const char *stanceName(SquadStance s);

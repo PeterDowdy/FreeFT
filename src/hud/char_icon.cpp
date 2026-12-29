@@ -21,10 +21,17 @@ HudCharIcon::HudCharIcon(const FRect &target_rect)
 
 HudCharIcon::~HudCharIcon() {}
 
+void drawPortraitScanlines(Canvas2D &out, FRect rect, float alpha) {
+	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	for(float y = rect.y() + 1; y < rect.ey(); y += 2)
+		out.addFilledRect(FRect(rect.x(), y, rect.ex(), y + 1), FColor(0, 0, 0, 0.54f * alpha));
+	out.setMaterial({});
+}
+
 void HudCharIcon::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
 	if(m_highlighted_time > 0.02f) {
-		out.setMaterial({});
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(rect, FColor(0.22f, 0.36f, 0.22f, 0.22f * m_highlighted_time));
 	}
 
@@ -42,6 +49,7 @@ void HudCharIcon::onDraw(Canvas2D &out) const {
 
 	out.setMaterial({icon, IColor(mulAlpha(color, alpha()))});
 	out.addFilledRect(FRect(pos, pos + icon_size));
+	drawPortraitScanlines(out, FRect(pos, pos + icon_size), alpha());
 
 	if(m_max_hp) {
 		const auto &sfont = res::getFont("liberation_16");

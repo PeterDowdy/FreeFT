@@ -77,33 +77,15 @@ void Controller::retailSetSentry(int mode) {
 		sp->setSentryMode(idx, SentryMode(clamp(mode, 0, 2)));
 }
 
-void Controller::retailCycleSentryThreshold() {
-	if(retailSentryCommandsBlocked())
+void Controller::retailSetSentryThreshold(int level) {
+	if(retailSentryCommandsBlocked() || level < 0 || level >= sentry_threshold_count)
 		return;
-	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode); dmc && !singlePlayerMode()) {
-		// command 0x0f (brain 0x2d0, +0x1b1) for the selected units: all move to the level
-		// after the active one's
-		if(EntityRef lead = mpSentryUnit()) {
-			int want = (dmc->sentryView(lead).threshold + 1) % sentry_threshold_count;
-			for(EntityRef unit : mpSelectedUnits())
-				dmc->sendSentry(unit, -1, want);
-		}
-		return;
-	}
-	auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	auto targets = retailSentryTargets();
-	if(targets.empty())
-		return;
-	// All selected soldiers move to the level after the active one's, so a mixed
-	// selection converges instead of cycling out of step.
-	int lead = targets[0];
-	sp->cycleSentryThreshold(lead);
-	int want = sp->sentryThreshold(lead);
-	for(int n = 1; n < (int)targets.size(); n++) {
-		for(int step = 0; step < 4 && sp->sentryThreshold(targets[n]) != want; step++)
-			sp->cycleSentryThreshold(targets[n]);
+	if(auto *sp = singlePlayerMode()) {
+		for(int idx : retailSentryTargets())
+			sp->setSentryThreshold(idx, level);
+	} else if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode)) {
+		for(EntityRef unit : mpSelectedUnits())
+			dmc->sendSentry(unit, -1, level);
 	}
 }
 
@@ -122,15 +104,6 @@ void Controller::retailOverwatch() {
 		dmc->sendOverwatch(unit);
 }
 
-// The active soldier's sentry accuracy threshold (percent)
-int Controller::activeSentryThreshold() const {
-	if(const auto *sp = singlePlayerMode())
-		return sp->sentryThreshold(sp->activePCIndex());
-	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode))
-		return sentryThresholdPercent(dm->sentryView(mpSentryUnit()).threshold);
-	return sentryThresholdPercent(2);
-}
-
 void Controller::retailRequestEndCombat() {
 	auto *sp = singlePlayerMode();
 	if(!sp || sp->isEnemyTurn())
@@ -139,30 +112,10 @@ void Controller::retailRequestEndCombat() {
 	m_selected_pcs = {sp->activePCIndex()};
 }
 
-// gui/back/accuracy.zar (44x75): four lamps top to bottom green / yellow / orange / red for the
-// sentry accuracy threshold levels 95 / 66 / 33 / 1 % (combat_rules sentryThresholdPercent).
-// The lit lamp is the active soldier's level. Placement (stacked above the end_turn panel slot
-// at the right end of the main bar) is a FreeFT choice: no retail layout source.
-namespace {
-	const float2 s_acc_size(44.0f, 75.0f);
-	const float s_acc_lamp_y[4] = {10.0f, 24.0f, 38.0f, 52.0f};
-	const float s_acc_lamp_h = 13.0f;
-	const float s_acc_lamp_x0 = 6.0f, s_acc_lamp_x1 = 38.0f;
-	const FColor s_acc_lamp_col[4] = {FColor(0.55f, 1.0f, 0.1f), FColor(1.0f, 0.85f, 0.1f),
-									  FColor(1.0f, 0.5f, 0.05f), FColor(1.0f, 0.12f, 0.08f)};
-
-	bool inRect(float2 p, const FRect &r) {
-		return p.x >= r.x() && p.y >= r.y() && p.x < r.ex() && p.y < r.ey();
-	}
-
-	int thresholdLevel(int percent) {
-		return percent >= 95 ? 0 : percent >= 66 ? 1 : percent >= 33 ? 2 : 3;
-	}
-}
-
+// Retail replaces the stance column with a temporary four-row picker.
 bool Controller::accuracyGaugeVisible() const {
 	const auto *sp = singlePlayerMode();
-	if(!m_hud || !m_hud->isVisible() || m_hub_modal != HubModal::none || m_dialogue_open ||
+	if(!m_accuracy_open || !m_hud || !m_hud->isVisible() || m_hub_modal != HubModal::none || m_dialogue_open ||
 	   m_warning_box.open || m_video_player.isPlaying())
 		return false;
 	if(m_hud->selectedLayer() != hud::layer_none)
@@ -177,61 +130,52 @@ bool Controller::accuracyGaugeVisible() const {
 }
 
 FRect Controller::accuracyGaugeRect() const {
-	FRect panel = m_hud && m_hud->mainPanel() ? m_hud->mainPanel()->rect() : FRect();
-	float2 vp = float2(m_last_viewport_size);
-	// The 1024-wide bar is centred and clipped on narrower screens: stay on screen (at 800x600
-	// retail draws the end_turn panel flush with the right edge, retail_lab/shots/tb1)
-	float ex = panel.empty() ? vp.x : min(panel.ex(), vp.x);
-	float y = panel.empty() ? vp.y - 140.0f : panel.y();
-	// end_turn panel is 52 px tall; leave its slot free whether or not it is shown
-	float2 tl(std::floor(ex - s_acc_size.x), std::floor(y - 52.0f - 2.0f - s_acc_size.y));
-	return FRect(tl, tl + s_acc_size);
+	// Client (683,520) at 800x600, relative to the centred 1024x128 bar.
+	float2 tl = m_hud->mainPanel()->rect().min() + float2(795, 48);
+	return FRect(tl, tl + float2(44, 75));
 }
 
 void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 	if(!accuracyGaugeVisible())
 		return;
 	FRect r = accuracyGaugeRect();
-	int level = thresholdLevel(activeSentryThreshold());
-	if(PVImageView tex = res::getGuiTexture("back/accuracy")) {
+	if(auto tex = res::getGuiTexture("back/accuracy")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(r);
 	} else {
 		canvas.setMaterial({});
-		canvas.addFilledRect(r, FColor(0.2f, 0.15f, 0.1f, 0.95f));
+		canvas.addFilledRect(r, FColor(0.15f, 0.10f, 0.05f));
 	}
-	// Blended: the default material draws the 0.55 alpha lamp opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	for(int n = 0; n < 4; n++) {
-		FRect lamp(r.x() + s_acc_lamp_x0, r.y() + s_acc_lamp_y[n], r.x() + s_acc_lamp_x1,
-				   r.y() + s_acc_lamp_y[n] + s_acc_lamp_h);
-		if(n == level) {
-			FColor c = s_acc_lamp_col[n];
-			canvas.addFilledRect(lamp, FColor(c.r, c.g, c.b, 0.55f));
-			canvas.addRect(lamp, FColor(1.0f, 1.0f, 0.8f, 0.9f));
-		}
+	const Color colors[] = {Color(190, 222, 0), Color(255, 220, 0), Color(255, 130, 0),
+							Color(255, 0, 0)};
+	auto &font = res::getFont("bos_monitor_outline");
+	for(int i = 0; i < sentry_threshold_count; i++) {
+		float y = r.y() + 9 + 14 * i;
+		res::drawText(font, canvas, FRect(r.x(), y, r.ex(), y + 14),
+					  {colors[i], ColorId::black, HAlign::center, VAlign::center},
+					  std::to_string(sentryThresholdPercent(i)) + "%");
 	}
-	float2 mp = float2(m_last_mouse_pos);
-	if(inRect(mp, r)) {
-		auto &font = res::getFont("liberation_16");
-		string tip = stdFormat("%d%% - ", activeSentryThreshold()) +
-					 locale::helpText("right_accuracy", "Right Click - Set accuracy threshold");
-		float2 ts = float2(font.evalExtents(tip).size());
-		float2 tl(clamp(mp.x - ts.x, 2.0f, float(m_last_viewport_size.x) - ts.x - 6.0f),
-				  r.y() - ts.y - 8.0f);
-		FRect box(tl, tl + ts + float2(6.0f, 4.0f));
-		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 0.85f));
-		res::drawText(font, canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
-	}
+	canvas.setMaterial({});
 }
 
 bool Controller::handleAccuracyGaugeInput(const InputEvent &event) {
-	if(!(event.mouseButtonDown(InputButton::right) || event.mouseButtonDown(InputButton::left)) ||
-	   !accuracyGaugeVisible())
+	if(!accuracyGaugeVisible())
 		return false;
-	if(!inRect(float2(event.mousePos()), accuracyGaugeRect()))
+	if(event.keyDown(InputKey::esc)) {
+		m_accuracy_open = false;
+		return true;
+	}
+	if(!event.isMouseEvent() && !event.isMouseOverEvent())
 		return false;
-	retailCycleSentryThreshold();
+	auto r = accuracyGaugeRect();
+	float2 p = float2(event.mousePos()) - r.min();
+	if(event.mouseButtonDown(InputButton::left) || event.mouseButtonDown(InputButton::right)) {
+		m_accuracy_open = false;
+		if(event.mouseButtonDown(InputButton::left) && p.x >= 6 && p.x < 38 &&
+		   p.y >= 9 && p.y < 65)
+			retailSetSentryThreshold(int(p.y - 9) / 14);
+	}
+	// The click must not reach a stance button or issue an order underneath.
 	return true;
 }
 

@@ -38,6 +38,7 @@
 #include "game/retail_list_scroll.h"
 #include "hud/button.h"
 #include "hud/hud.h"
+#include "hud/main_panel.h"
 #include "hud/inventory.h"
 #include "hud/options.h"
 #include "hud/target_info.h"
@@ -649,17 +650,17 @@ static FRect charSheetSkillMinusRect(const FRect &row) {
 
 static FRect skilldexPanelRect(float2 vp_size) {
 	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-	float h = min(vp_size.y - 144.0f, 440.0f);
+	float h = min(vp_size.y - 128.0f, 472.0f);
 	float w = h * (200.0f / 472.0f);
-	float px = clamp(bar_x + 842.0f + 60.0f - w, 12.0f, vp_size.x - w - 12.0f);
-	float py = vp_size.y - 128.0f - h - 6.0f;
+	float px = min(vp_size.x, bar_x + 912.0f) - w;
+	float py = vp_size.y - 128.0f - h;
 	return FRect(px, py, px + w, py + h);
 }
 
 static FRect skilldexCloseBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (28.0f / 200.0f), panel.y() + h * (406.0f / 472.0f),
-				 panel.x() + w * (172.0f / 200.0f), panel.y() + h * (446.0f / 472.0f));
+	return FRect(panel.x() + w * (18.0f / 200.0f), panel.y() + h * (434.0f / 472.0f),
+				 panel.x() + w * (168.0f / 200.0f), panel.y() + h * (458.0f / 472.0f));
 }
 
 static string titleCaseIdentifier(const string &raw) {
@@ -715,9 +716,9 @@ static FRect charSheetSquadSlotRect(const FRect &panel, int idx) {
 	float w = panel.width(), h = panel.height();
 	int col_idx = idx % 2;
 	int row_idx = idx / 2;
-	float sx = panel.x() + w * ((614.0f + col_idx * 88.0f) / 800.0f);
-	float sy = panel.y() + h * ((40.0f + row_idx * 126.0f) / 472.0f);
-	return FRect(sx, sy, sx + w * (80.0f / 800.0f), sy + h * (110.0f / 472.0f));
+	float sx = panel.x() + w * ((625.0f + col_idx * 78.0f) / 800.0f);
+	float sy = panel.y() + h * ((36.0f + row_idx * 130.0f) / 472.0f);
+	return FRect(sx, sy, sx + w * (76.0f / 800.0f), sy + h * (100.0f / 472.0f));
 }
 
 static FRect charSheetSkillRowRect(const FRect &panel, int idx, int count) {
@@ -4438,6 +4439,8 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
+	if(handleAccuracyGaugeInput(event))
+		return;
 	if(handleEndScreenInput(event))
 		return;
 	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleMpRecruitsInput(event) || handleMpConnectingInput(event) || handleTargetWindowInput(event) ||
@@ -5872,8 +5875,12 @@ void Controller::update(double time_diff) {
 			m_hud_toast.clear();
 	}
 
-	m_hud->setTooltipsSuppressed(m_dialogue_open || m_hub_modal != HubModal::none ||
+	m_hud->setTooltipsSuppressed(m_accuracy_open || m_dialogue_open || m_hub_modal != HubModal::none ||
 								 m_hud->selectedLayer() != hud::layer_none);
+	if(m_accuracy_open && !accuracyGaugeVisible())
+		m_accuracy_open = false;
+	if(auto *panel = m_hud->mainPanel())
+		panel->setSquadSelection(m_selected_pcs);
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
@@ -6097,7 +6104,7 @@ void Controller::update(double time_diff) {
 			retailSetSentry(clamp(req_ai_stance, 0, 2));
 	}
 	if(m_hud->consumeSentryThresholdRequest())
-		retailCycleSentryThreshold();
+		m_accuracy_open = true;
 	m_target_info->update(time_diff);
 
 	if(GameMode *game_mode = m_world->gameMode()) {
@@ -6184,7 +6191,7 @@ void Controller::update(double time_diff) {
 	}
 
 	if(m_hud) {
-		m_hud->setTooltipsSuppressed(m_dialogue_open || m_hub_modal != HubModal::none ||
+		m_hud->setTooltipsSuppressed(m_accuracy_open || m_dialogue_open || m_hub_modal != HubModal::none ||
 									 m_hud->selectedLayer() != hud::layer_none);
 	}
 
@@ -9374,19 +9381,23 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		bool active = (i == 0 && sneaking) ||
 					  (m_cursor_mode == CursorMode::skill_target &&
 					   m_active_skill_id == s_rows[i].skill_idx);
-		if(hovered || active) {
+		if(auto plate = res::getGuiTexture(hovered || active ? "btn/Skill_Dn" : "btn/Skill_Up")) {
+			canvas.setMaterial({plate, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(name_box);
+			canvas.setMaterial({});
+		} else if(hovered || active) {
 			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 			canvas.addFilledRect(name_box, active ? FColor(0.22f, 0.42f, 0.16f, 0.55f) :
 													FColor(0.18f, 0.32f, 0.14f, 0.45f));
 			canvas.setMaterial({});
 		}
-		Color label_col = (hovered || active) ? Color(255, 232, 110) : Color(214, 186, 116);
-		res::drawText(font, canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
+		Color label_col = (hovered || active) ? Color(255, 232, 110) : Color(210, 175, 44);
+		res::drawText(res::getFont("bos_lite"), canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
 					  skill_values[s_rows[i].skill_idx] :
 					  0;
-		res::drawText(font, canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
+		res::getFont("bos_spin_large").draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));
 	}
 	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
@@ -10186,29 +10197,22 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		bool active = sp ? (i == sp->activePCIndex()) : pc->entityRef() == m_actor_ref;
 		bool hov = pointInRect(mpos, sbox);
 
-		FRect img_area(sbox.x() + 3.0f, sbox.y() + 3.0f, sbox.ex() - 3.0f, sbox.ey() - 18.0f);
+		FRect img_area = sbox;
 		PVImageView icon = pc->character().icon();
 		if(!icon)
 			icon = Character::emptyIcon();
 		if(icon) {
-			float2 isz = float2(icon->size2D());
-			float scale = min(img_area.width() / max(1.0f, isz.x),
-							  img_area.height() / max(1.0f, isz.y));
-			float2 draw_sz = isz * scale;
-			float2 draw_pos = img_area.center() - draw_sz * 0.5f;
-			canvas.setMaterial({icon, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(draw_pos, draw_pos + draw_sz));
-			canvas.setMaterial({});
-		}
-		if(active || hov) {
+			Color tint = active || hov ? Color(102, 255, 58) : Color(118, 169, 102);
+			canvas.setMaterial({icon, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(img_area);
 			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addRect(sbox, active ? FColor(0.25f, 0.95f, 0.32f, 0.98f) :
-										  FColor(0.95f, 0.85f, 0.35f, 0.92f));
+			for(float y = img_area.y(); y < img_area.ey(); y += 2)
+				canvas.addFilledRect(FRect(img_area.x(), y, img_area.ex(), y + 1),
+									 FColor(0.1f, 0.06f, 0.02f, 0.45f));
+			if(active || hov)
+				canvas.addRect(sbox, FColor(0.38f, 0.91f, 0.08f));
 			canvas.setMaterial({});
 		}
-		res::drawText(font, canvas, sbox,
-				  {active ? gold : phosphor, ColorId::black, HAlign::center, VAlign::bottom},
-				  pc->character().name());
 	}
 }
 
