@@ -38,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace game {
 
@@ -1678,6 +1679,125 @@ static ActorInventory defaultMemberInventory(const string &name) {
 	return ActorInventory();
 }
 
+namespace {
+	enum class StarterSlot { backpack, primary, secondary, armour };
+
+	void addStarterItem(ActorInventory &inventory, const char *retail_name, int count,
+						StarterSlot slot = StarterSlot::backpack) {
+		ProtoIndex proto = TriggerVM::retailItemProto(retail_name);
+		if(!proto.isValid())
+			return;
+		int item = inventory.add(proto, count);
+		if(item < 0)
+			return;
+		switch(slot) {
+		case StarterSlot::backpack:
+			break;
+		case StarterSlot::primary:
+			inventory.equipHand(item, 0, 1);
+			break;
+		case StarterSlot::secondary:
+			inventory.equipHand(item, 1, 1);
+			break;
+		case StarterSlot::armour:
+			inventory.equip(item);
+			break;
+		}
+	}
+
+	ActorInventory retailCampaignLeaderInventory(const SoldierRPG &rpg) {
+		using enum StarterSlot;
+		ActorInventory inventory;
+		addStarterItem(inventory, "mp5Sub", 1, primary);
+		addStarterItem(inventory, "stimPack", 1, secondary);
+		addStarterItem(inventory, "bosLeather", 1, armour);
+		addStarterItem(inventory, "ammo9mmBall", 48);
+		addStarterItem(inventory, "nukaNormal", 1);
+		addStarterItem(inventory, "happyPie", 1);
+
+		// BOS.exe 0x4cc2d0 checks tag bytes in skill order. Gear for the same hand replaces
+		// what was there, which goes back into the inventory. The spear grant equips one of three.
+		struct TagGrant {
+			SkillId skill;
+			const char *item;
+			int count;
+			StarterSlot slot = backpack;
+		};
+		using enum SkillId;
+		static constexpr TagGrant grants[] = {
+			{small_guns, "ammo9mmBall", 24}, {small_guns, "booze", 1},
+			{big_guns, "happyPie", 1}, {big_guns, "booze", 2},
+			{energy_weapons, "donutFood", 3}, {energy_weapons, "booze", 1},
+			{unarmed, "brassKnuckles", 1, primary}, {unarmed, "rotGut", 3},
+			{unarmed, "buffoutChem", 1}, {melee, "knife", 1, primary},
+			{melee, "brokenBottle", 1}, {throwing, "spear", 3, primary},
+			{throwing, "rock", 10}, {throwing, "fragGrenade", 1},
+			{first_aid, "firstAidKit", 1, secondary}, {first_aid, "poisonChem", 2},
+			{first_aid, "poisonAntidote", 1}, {doctor, "doctorsBag", 1, secondary},
+			{doctor, "fruitFood", 3}, {doctor, "scalpel", 1},
+			{sneak, "axeHandle", 1, secondary}, {lockpick, "stinkyFood", 1},
+			{lockpick, "pullTabs", 25}, {steal, "pullTabs", 100}, {steal, "scripBOS", 30},
+			// spikeTrap.ent is absent from retail's shipped entity set (only spikeTrap.del).
+			{traps, "grenadeTrap", 1}, {traps, "antiPersonnelMine", 3},
+			{science, "mentatsChem", 1}, {science, "clipBoard02", 1, secondary},
+			{science, "nukaClassic", 4}, {repair, "crowbar", 1}, {repair, "toolKit", 1, secondary},
+			{repair, "booze", 1}, {pilot, "beer", 6}, {pilot, "booze", 1, secondary},
+			{pilot, "xxxxxBeer", 2}, {pilot, "catsPawMag", 1}, {barter, "catsPawMag", 1},
+			{barter, "pullTabs", 50}, {barter, "booze", 1},
+			{gambling, "scripBOS", 500, secondary}, {outdoorsman, "radxChem", 1},
+			{outdoorsman, "healingPowder", 1, secondary},
+		};
+		for(const auto &grant : grants)
+			if(std::find(rpg.tag_skills.begin(), rpg.tag_skills.end(), int(grant.skill)) !=
+			   rpg.tag_skills.end())
+				addStarterItem(inventory, grant.item, grant.count, grant.slot);
+
+		// Retail inserts new stacks at the front of the pack (mission 1 retail save).
+		ActorInventory ordered;
+		if(!inventory.armour().isDummy())
+			ordered.equip(ordered.add(inventory.armour(), 1));
+		for(int hand = 0; hand < ActorInventory::num_hands; hand++)
+			if(!inventory.handEmpty(hand))
+				ordered.equipHand(ordered.add(inventory.handItem(hand), inventory.handCount(hand)),
+								  hand, inventory.handCount(hand));
+		for(int i = inventory.size(); i-- > 0;)
+			ordered.add(inventory[i].item, inventory[i].count);
+		return ordered;
+	}
+
+	ActorInventory retailCampaignPartnerInventory(bool farsight) {
+		using enum StarterSlot;
+		ActorInventory inventory;
+		addStarterItem(inventory, "bosLeather", 1, armour);
+		addStarterItem(inventory, "knife", 1, secondary);
+		addStarterItem(inventory, farsight ? "huntingRifle" : "ithacaShotgun", 1, primary);
+		const char *ammo = farsight ? "ammo762mm" : "ammo12Guage";
+		int loaded_count = farsight ? 10 : 5;
+		addStarterItem(inventory, ammo, loaded_count);
+		ProtoIndex ammo_proto = TriggerVM::retailItemProto(ammo);
+		if(ammo_proto.isValid())
+			if(int idx = inventory.find(ammo_proto); idx != -1)
+				inventory.equipHand(idx, 0, loaded_count);
+
+		// Farsight and Stitch are mission 1's prebuilt recruits. The stock save carries the
+		// equipped rifle/shotgun above, and these separate reserve stacks in the backpack.
+		if(farsight) {
+			addStarterItem(inventory, "berettaPistol", 1);
+			addStarterItem(inventory, ammo, 40);
+			addStarterItem(inventory, "stimPack", 10);
+			addStarterItem(inventory, "ammo9mmBall", 24);
+		} else {
+			addStarterItem(inventory, ammo, 15);
+			addStarterItem(inventory, "firstAidKit", 1);
+			addStarterItem(inventory, "doctorsBag", 1);
+			addStarterItem(inventory, "ammo9mmBall", 24);
+			addStarterItem(inventory, "stimPack", 10);
+			addStarterItem(inventory, "berettaPistol", 1);
+		}
+		return inventory;
+	}
+} // namespace
+
 static bool hasGearSnapshot(const SoldierRPG &rpg) {
 	return !rpg.saved_items.empty() || !rpg.equipped_weapon.empty() ||
 		   !rpg.equipped_armour.empty() || !rpg.equipped_ammo.empty() ||
@@ -1738,6 +1858,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		m_map_actor_slots[n] = m_world.refEntity<Actor>(n) != nullptr;
 
 	string map_name = m_world.mapName();
+	bool starting_campaign = std::exchange(campaignState().starting_campaign, false);
 	bool is_bunker = map_name.starts_with("bunker");
 	bool is_tut = map_name.starts_with("tut");
 
@@ -1965,6 +2086,10 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			inv = buildInventoryFromSnapshot(rpg);
 		} else if(map_name == "tut1.xml") {
 			inv = tutorial1Inventory();
+		} else if(starting_campaign && i == 0) {
+			inv = retailCampaignLeaderInventory(rpg);
+		} else if(starting_campaign && (spawn_names[i] == "Farsight" || spawn_names[i] == "Stitch")) {
+			inv = retailCampaignPartnerInventory(spawn_names[i] == "Farsight");
 		} else if(spawn_names[i] == "Farsight" || spawn_names[i] == "Stitch") {
 			inv = defaultMemberInventory(spawn_names[i]);
 		} else {

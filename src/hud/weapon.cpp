@@ -24,7 +24,8 @@ HudWeapon::HudWeapon(const FRect &target_rect) : HudButton(target_rect) {
 
 FColor HudWeapon::pictureColor() const {
 	auto tint = retailHandBayTint(m_usable, m_broken);
-	return FColor(min(tint.r, 1.0f), min(tint.g, 1.0f), min(tint.b, 1.0f), 1.0f);
+	float gain = m_active_hand ? 1.0f : 0.5f;
+	return FColor(min(tint.r, 1.0f) * gain, min(tint.g, 1.0f) * gain, min(tint.b, 1.0f) * gain, 1.0f);
 }
 
 void HudWeapon::onDraw(Canvas2D &out) const {
@@ -43,11 +44,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 	// half of it on the other one
 	FColor label_color = m_active_hand ? FColor(Color(230, 200, 75)) : FColor(Color(115, 100, 37));
 	const auto &label_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-	FRect label_area(rect.min() + float2(8, 4), rect.max() - float2(17, 4));
+	FRect label_area(rect.min() + float2(7, 5), rect.max() - float2(16, 2));
 	auto drawStackCount = [&] {
 		if(m_stack_count > 1)
 			res::drawText(label_font, out, label_area,
-							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
+							{(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::top},
 							format("x%", m_stack_count));
 	};
 
@@ -57,11 +58,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FRect uv_rect;
 		auto texture = m_item.guiImage(false, uv_rect);
 		float2 size(texture->size2D().x * uv_rect.width(), texture->size2D().y * uv_rect.height());
-		float max_w = max(16.0f, rect.width() - 8.0f);
+		float max_w = max(16.0f, rect.width() - 12.0f);
 		float max_h = max(16.0f, rect.height() - 22.0f);
 		if(size.x > max_w || size.y > max_h)
 			size *= min(max_w / max(1.0f, size.x), max_h / max(1.0f, size.y));
-		float2 pos = (float2)(int2)(rect.center() - size / 2);
+		float2 pos = (float2)(int2)(rect.center() - float2(6, 0) - size / 2);
 		// weapon.txt item modes: books "Read", traps "Activate", the detonator "Trigger",
 		// everything else "Use On"
 		string use_label = locale::get("mode_useOn", "Use On");
@@ -80,11 +81,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		// "USE ON"). Kits show their AP in either bay, at the bay's intensity (R6.1: an inactive
 		// First Aid kit "USE ON" "10AP"); stimpaks never show AP (m_use_ap -1).
 		res::drawText(label_font, out, label_area,
-						{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top},
+						{(IColor)label_color, ColorId::transparent, HAlign::right, VAlign::top},
 						use_label);
 		if(m_use_ap >= 0)
 			res::drawText(label_font, out, label_area,
-							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
+							{(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::bottom},
 							format("%AP", m_use_ap));
 		drawStackCount();
 		out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
@@ -97,14 +98,14 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FRect uv_rect;
 		auto texture = m_weapon.guiImage(false, uv_rect);
 		float2 size(texture->size2D().x * uv_rect.width(), texture->size2D().y * uv_rect.height());
-		float max_w = max(16.0f, rect.width() - 8.0f);
+		float max_w = max(16.0f, rect.width() - 12.0f);
 		float max_h = max(16.0f, rect.height() - 22.0f);
 		if(size.x > max_w || size.y > max_h) {
 			float scale = min(max_w / max(1.0f, size.x), max_h / max(1.0f, size.y));
 			size *= scale;
 		}
 
-		float2 pos = (float2)(int2)(rect.center() - size / 2);
+		float2 pos = (float2)(int2)(rect.center() - float2(6, 0) - size / 2);
 		// The inactive bay draws its texts first and the weapon over them (r6_bays_fs_crop:
 		// the knife over "3AP")
 		auto drawPicture = [&] {
@@ -193,12 +194,12 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FRect label_rect = label_area;
 		// Retail draws the mode and AP cost in fnt_medium
 		const auto &sfont = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-		FontStyle mode_style{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top};
+		FontStyle mode_style{(IColor)label_color, ColorId::transparent, HAlign::right, VAlign::top};
 		res::drawText(sfont, out, label_rect, mode_style, mode_text);
 
 		// The inactive bay shows its own weapon's AP too, at half intensity (retail R6.1:
 		// Farsight's Hand2 knife "SWING" "3AP")
-		FontStyle ap_style{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom};
+		FontStyle ap_style{(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::bottom};
 		res::drawText(sfont, out, label_rect, ap_style, format("%AP", ap_cost));
 		drawStackCount();
 		if(!m_active_hand) {
@@ -234,10 +235,10 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		string label = m_unarmed_label.empty() ? string(locale::get("mode_punch", "Punch")) :
 												 m_unarmed_label;
 		res::drawText(sfont, out, label_rect,
-				   {(IColor)label_color, ColorId::black, HAlign::right, VAlign::top},
+				   {(IColor)label_color, ColorId::transparent, HAlign::right, VAlign::top},
 				   toUpper(label));
 		res::drawText(sfont, out, label_rect,
-				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
+				   {(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::bottom},
 				   format("%AP", m_unarmed_ap >= 0 ? m_unarmed_ap : 3));
 	}
 

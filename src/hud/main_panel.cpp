@@ -771,8 +771,14 @@ void HudMainPanel::onUpdate(double time_diff) {
 		auto setupBay = [&](HudWeapon &bay, int hand) {
 			bay.setRect(hand == 0 ? s_weapon1_bay : s_weapon2_bay);
 			bay.setActiveHand(hand == active);
-			bay.setStackCount(inv.handEmpty(hand) ? 1 : inv.handCount(hand));
 			const Item &item = inv.handItem(hand);
+			int stack_count = inv.handEmpty(hand) ? 1 : inv.handCount(hand);
+			// A throwable's bay counts the matching reserve that refills its hand.
+			if(item.type() == ItemType::weapon &&
+			   (inv.handWeapon(hand).attackModes() & AttackMode::throwing))
+				if(int reserve = inv.find(item); reserve != -1)
+					stack_count += inv[reserve].count;
+			bay.setStackCount(stack_count);
 			// Retail WIIHand 0x4924b0: CanUseItem on the hand's item (red), Broken (dark)
 			bool held = !inv.handEmpty(hand);
 			bay.setUsable(!held || actor->retailCanUse(item, hand) == RetailUseReason::ok,

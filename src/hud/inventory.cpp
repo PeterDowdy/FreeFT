@@ -6,6 +6,7 @@
 
 #include "game/actor.h"
 #include "game/ammo.h"
+#include "game/character_rules.h"
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
@@ -113,11 +114,6 @@ namespace {
 		}
 		return lines;
 	}
-}
-
-bool HudItemEntry::operator<(const HudItemEntry &rhs) const {
-	return item.type() == rhs.item.type() ? item.name() < rhs.item.name() :
-											item.type() < rhs.item.type();
 }
 
 bool HudItemEntry::operator==(const HudItemEntry &rhs) const {
@@ -687,8 +683,6 @@ void HudInventory::updateData() {
 		new_entries.emplace_back(HudItemEntry{inventory[n].item, inventory[n].count, false});
 	}
 
-	std::sort(new_entries.begin(), new_entries.end());
-
 	if(new_entries != m_entries) {
 		m_entries = new_entries;
 		needsLayout();
@@ -787,12 +781,20 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	const Weapon &w = inv.weapon();
 	string wname = w.isDummy() ? string("Unarmed") :
 								 (w.name().empty() ? w.id() : w.name());
+	// Use the default hand attack for the CRT. A spear thrust uses melee damage
+	// and reach, even though the weapon can also be thrown much farther.
+	int rng = w.proto().retailDisplayRange();
+	int bonus = 0;
+	if(auto mode = actor->validateAttackMode(none); mode && isMelee(*mode) && !w.isDummy()) {
+		rng = max(1, int(std::lround(w.proto().retailModeRangeTiles(*mode))));
+		if(rpg)
+			bonus = retailDerivedStats(*rpg).melee_damage;
+	}
 	string dmg_str;
 	if(w.proto().max_dmg > 0.0f)
-		dmg_str = stdFormat("Dmg: %.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
+		dmg_str = stdFormat("Dmg: %.0f-%.0f", w.proto().min_dmg + bonus, w.proto().max_dmg + bonus);
 	else
 		dmg_str = stdFormat("Dmg: %d", max(1, (int)std::lround(w.estimateDamage(false))));
-	int rng = w.proto().retailDisplayRange();
 
 	// Retail CRT type is ~10 px: liberation_16 drawn at 2/3 scale
 	const float k = res::textScale(0.66f);
