@@ -10,6 +10,7 @@
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
+#include "game/sprite.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
 #include "res_manager.h"
@@ -26,7 +27,9 @@ namespace hud {
 
 
 namespace {
-	const float2 s_item_size(70, 36); // retail rows ~36 px apart, two columns
+	const float2 s_item_size(70, 36);
+	const float2 s_pack_art_origin(24, 52);
+	const float2 s_pack_art_pitch(67, 37);
 	const float2 s_button_size(15, 15);
 	const float s_paperdoll_height = 78.0f;
 	const float s_bottom_size = 30.0f;
@@ -120,7 +123,8 @@ bool HudItemEntry::operator==(const HudItemEntry &rhs) const {
 	return item == rhs.item && count == rhs.count && is_equipped == rhs.is_equipped;
 }
 
-HudItemButton::HudItemButton(const FRect &rect) : HudButton(rect), m_drop_count(-1) {
+HudItemButton::HudItemButton(const FRect &rect, float2 art_offset)
+	: HudButton(rect), m_art_offset(art_offset), m_drop_count(-1) {
 	setClickSound(HudSound::none);
 }
 
@@ -139,26 +143,32 @@ void HudItemButton::onDraw(Canvas2D &out) const {
 
 	if(!m_entry.item.isDummy()) {
 		FRect uv_rect;
-		auto texture = m_entry.item.guiImage(true, uv_rect);
-		auto tex_size = texture->size2D();
-		float2 size(tex_size.x * uv_rect.width(), tex_size.y * uv_rect.height());
-		float fit = min(1.0f, min(rect.width() / max(size.x, 1.0f), rect.height() / max(size.y, 1.0f)));
-		size *= fit;
-
-		float2 pos = (float2)(int2)(rect.center() - size / 2);
-		out.setMaterial({texture, IColor(FColor(1.0f, 1.0f, 1.0f, alpha())), SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(pos, pos + size), uv_rect);
-		out.setMaterial({});
+		float2 art_origin = rect.min() + m_art_offset;
+		if(auto texture = m_entry.item.guiImage(true, uv_rect)) {
+			const auto &proto = m_entry.item.proto();
+			const auto &sprite = Sprite::get(proto.sprite->index());
+			IRect frame = sprite.authoredFrameRect(proto.seq_ids[2], 0, 0);
+			float2 size(frame.size());
+			float fit = min(1.0f, min(rect.width() / max(size.x, 1.0f),
+									rect.height() / max(size.y, 1.0f)));
+			size *= fit;
+			float2 pos = fit == 1.0f ? art_origin + float2(frame.min()) : rect.center() - size * 0.5f;
+			pos = float2(int2(pos));
+			out.setMaterial({texture, IColor(FColor(1.0f, 1.0f, 1.0f, alpha())),
+							 SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(pos, pos + size), uv_rect);
+			out.setMaterial({});
+		}
 
 		if(m_entry.count > 1) {
 			const auto &font = res::getFont("liberation_16");
 			string text = format("x %", m_entry.count);
 			const float k = res::textScale(0.62f);
-			float2 tp(rect.ex() - float(font.evalExtents(text).width()) * k,
-					  rect.ey() - float(font.lineHeight()) * k - 1.0f);
+			float2 tp(art_origin.x + s_pack_art_pitch.x - float(res::textAdvance(font, text)) * k,
+					  art_origin.y + 19.0f);
 			out.pushViewMatrix();
 			out.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
-			res::drawText(font, out, float2(0, 0), {Color(235, 235, 235), ColorId::black}, text);
+			res::drawText(font, out, float2(0, 0), {IColor(mulAlpha(ColorId::white, alpha())), ColorId::transparent}, text);
 			out.popViewMatrix();
 		}
 		if(isDropping())
@@ -224,7 +234,8 @@ HudInventory::HudInventory(const FRect &target_rect)
 	for(int y = 0; y < s_grid_size.y; y++)
 		for(int x = 0; x < s_grid_size.x; x++) {
 			float2 pos(22.0f + x * s_item_size.x, 46.0f + y * s_item_size.y);
-			PHudItemButton item(new HudItemButton(FRect(pos, pos + s_item_size)));
+			float2 art_origin = s_pack_art_origin + float2(x, y) * s_pack_art_pitch;
+			PHudItemButton item(new HudItemButton(FRect(pos, pos + s_item_size), art_origin - pos));
 
 			attach(item);
 			m_buttons.emplace_back(std::move(item));
@@ -819,7 +830,7 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	if(sp)
 		if(const PlayableCharacter *pc = sp->pc(sp->findPC(actor->ref())))
 			name = pc->character().name();
-	text(216.0f, 34.0f, name);
+	text(217.0f, 34.0f, name);
 	rule(46.0f);
 
 	// Green figure: the soldier's own standing sprite tinted like the CRT
@@ -829,15 +840,16 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	if(seq < 0)
 		seq = actor->proto().simpleAnimId(Action::idle, Stance::stand);
 	if(!spr.isPartial() && seq >= 0 && seq < spr.size() && spr.frameCount(seq) > 0) {
-		int dir = spr.dirCount(seq) > 1 ? spr.dirCount(seq) * 3 / 8 : 0;
+		// Use the front-facing angle in the equipment display, independently of world facing.
+		int dir = spr.dirCount(seq) * 6 / 8;
 		FRect uv;
 		if(auto tex = spr.getFrame(seq, 0, dir, uv, actor->spriteColors())) {
 			IRect srect = spr.getRect(seq, 0, dir);
 			float2 sz(srect.width(), srect.height());
 			float scale = min(fig.width() / max(1.0f, sz.x), fig.height() / max(1.0f, sz.y));
-			scale = min(scale, 1.5f);
+			scale = min(scale, 1.0f);
 			sz *= scale;
-			float2 pos = (float2)(int2)(fig.center() - sz * 0.5f);
+			float2 pos = (float2)(int2)(fig.center() + float2(3.0f, 3.0f) - sz * 0.5f);
 			// Modulate the sprite itself so transparent pixels leave the CRT untouched.
 			out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 			for(int row = 0; row < int(sz.y); row++) {
@@ -856,12 +868,12 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 		text(316.0f, 58.0f + i * 10.0f, s_stat_labels[i]);
 		text(352.0f, 58.0f + i * 10.0f, stdFormat("%d", special[i]), true);
 	}
-	text(218.0f, 140.0f, "Hit Points:");
-	text(361.0f, 140.0f, stdFormat("%d/%d", actor->hitPoints(), max_hp), true);
+	text(220.0f, 140.0f, "Hit Points:");
+	text(360.0f, 140.0f, stdFormat("%d/%d", actor->hitPoints(), max_hp), true);
 	rule(153.0f);
-	text(218.0f, 158.0f, wname);
-	text(218.0f, 168.0f, dmg_str);
-	text(298.0f, 168.0f, stdFormat("Rng: %d", rng));
+	text(219.0f, 158.0f, wname);
+	text(219.0f, 168.0f, dmg_str);
+	text(299.0f, 168.0f, stdFormat("Rng: %d", rng));
 	// Retail "Ammo: 30/30 [Ball]": the rounds loaded in the active hand's weapon (r3_inv)
 	if(!w.isDummy() && w.needAmmo() && w.maxAmmo() > 0) {
 		auto loaded = inv.ammo();
@@ -869,13 +881,13 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 		if(loaded.count > 0 && !loaded.item.isDummy())
 			if(const char *variant = retailAmmoVariant(loaded.item.proto().id))
 				line += stdFormat(" [%s]", variant);
-		text(218.0f, 178.0f, line);
+		text(219.0f, 178.0f, line);
 	}
 	rule(192.0f);
 	text(236.0f, 197.0f, stdFormat("Armor Class: %d", ac));
 	for(int i = 0; i < 6; i++) {
-		text(246.0f, 207.0f + i * 10.0f, resists[i].label);
-		text(296.0f, 207.0f + i * 10.0f,
+		text(247.0f, 207.0f + i * 10.0f, resists[i].label);
+		text(297.0f, 207.0f + i * 10.0f,
 			 stdFormat("%d/%d%%", resists[i].dt, resists[i].dr));
 	}
 }
@@ -915,7 +927,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 						float2 sz(texture->size2D().x * uv_rect.width(),
 								  texture->size2D().y * uv_rect.height());
 						float max_w = max(12.0f, slot_rect.width() - 12.0f);
-						float max_h = max(12.0f, slot_rect.height() - 10.0f);
+						float max_h = max(12.0f, slot_rect.height());
 						if(sz.x > max_w || sz.y > max_h) {
 							float scale = min(max_w / max(1.0f, sz.x), max_h / max(1.0f, sz.y));
 							sz *= scale;
@@ -1027,7 +1039,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				out.setMaterial({});
 			}
 			const char *fname = s_filter_names[clamp((int)m_filter, 0, (int)InvFilter::count - 1)];
-			res::drawText(small_font, out, float2(fbar.x() + 13.0f, fbar.y() + 7.0f),
+			res::drawText(small_font, out, float2(fbar.x() + 13.0f, fbar.y() + 9.0f),
 							{Color(60, 248, 0, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
 							fname);
 			if(fhover) {
@@ -1053,10 +1065,10 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			{
 				const float k = res::textScale(0.66f);
 				out.pushViewMatrix();
-				out.mulViewMatrix(translation(float3(r.x() + 24.0f, r.y() + 424.0f, 0.0f)) *
+				out.mulViewMatrix(translation(float3(r.x() + 25.0f, r.y() + 424.0f, 0.0f)) *
 								  scaling(float3(k, k, 1.0f)));
 				res::drawText(small_font, out, float2(0, 0),
-								{(IColor)mulAlpha(w_col, a), (IColor)mulAlpha(ColorId::black, a)},
+								{(IColor)mulAlpha(w_col, a), ColorId::transparent},
 								w_str);
 				out.popViewMatrix();
 			}

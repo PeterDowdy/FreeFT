@@ -71,6 +71,10 @@ namespace {
 	  public:
 		using HudToggleButton::HudToggleButton;
 
+		Color textShadowColor() const override {
+			return res::retailFonts() ? Color(ColorId::transparent) : HudToggleButton::textShadowColor();
+		}
+
 	  protected:
 		bool onInput(const InputEvent &event) override {
 			if(event.mouseButtonDown(InputButton::left))

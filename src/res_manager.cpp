@@ -132,8 +132,12 @@ Maybe<FontData> makeRetailBitmapFont(Image img, int spacing) {
 	for(int y = 0; y < size.y; y++)
 		for(int x = 0; x < size.x; x++) {
 			IColor &c = px(int2(x, y));
-			if((y == 0 && is_marker(x)) || c.a == 0)
+			// Retail clips coverage below 10% and above 90%. The intermediate
+			// values still blend with the plate behind each glyph.
+			if((y == 0 && is_marker(x)) || c.a < 26)
 				c = IColor(255, 255, 255, 0);
+			else if(c.a >= 230)
+				c.a = 255;
 		}
 	vector<FontCore::Glyph> glyphs;
 	for(int n = 0; n + 1 < (int)bounds.size(); n++) {

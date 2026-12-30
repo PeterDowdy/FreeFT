@@ -7,11 +7,13 @@
 
 #include "game/actor.h"
 #include "game/single_player_mode.h"
+#include "game/sprite.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
 #include "res_manager.h"
 #include "sys/locale.h"
 
+#include <cmath>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 #include <fwk/vulkan/vulkan_image.h>
@@ -52,17 +54,30 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 							format("x%", m_stack_count));
 	};
 
+	auto drawPicture = [&](const Item &item) {
+		const auto &proto = item.proto();
+		const auto &sprite = Sprite::get(proto.sprite->index());
+		int sequence = proto.seq_ids[1]; // guibig
+		FRect uv;
+		auto texture = sprite.getFrame(sequence, 0, 0, uv, false);
+		IRect frame = sprite.authoredFrameRect(sequence, 0, 0);
+		float2 size(frame.size());
+		float center_y = std::floor((rect.height() - size.y) * 0.5f) - 1.0f;
+		float2 pos = rect.min() + float2(frame.x(), frame.y() + center_y);
+		if(!rect.contains(FRect(pos, pos + size))) {
+			// Keep unusually large or offset artwork inside the hand bay.
+			float2 available(max(16.0f, rect.width() - 12), max(16.0f, rect.height() - 22));
+			size *= min(1.0f, min(available.x / max(1.0f, size.x), available.y / max(1.0f, size.y)));
+			pos = (float2)(int2)(rect.center() - float2(6, 0) - size * 0.5f);
+		}
+		out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(pos, pos + size), uv);
+		out.setMaterial({});
+	};
+
 	if(!m_item.isDummy()) {
 		// Non-weapon hand item: picture, "USE ON" and the skill's AP cost (hud_fieldMedicKit
 		// "USE ON 10AP"; lockpicks show no AP)
-		FRect uv_rect;
-		auto texture = m_item.guiImage(false, uv_rect);
-		float2 size(texture->size2D().x * uv_rect.width(), texture->size2D().y * uv_rect.height());
-		float max_w = max(16.0f, rect.width() - 12.0f);
-		float max_h = max(16.0f, rect.height() - 22.0f);
-		if(size.x > max_w || size.y > max_h)
-			size *= min(max_w / max(1.0f, size.x), max_h / max(1.0f, size.y));
-		float2 pos = (float2)(int2)(rect.center() - float2(6, 0) - size / 2);
 		// weapon.txt item modes: books "Read", traps "Activate", the detonator "Trigger",
 		// everything else "Use On"
 		string use_label = locale::get("mode_useOn", "Use On");
@@ -88,33 +103,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 							{(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::bottom},
 							format("%AP", m_use_ap));
 		drawStackCount();
-		out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(pos, pos + size), uv_rect);
-		out.setMaterial({});
+		drawPicture(m_item);
 		return;
 	}
 
 	if(!m_weapon.isDummy()) {
-		FRect uv_rect;
-		auto texture = m_weapon.guiImage(false, uv_rect);
-		float2 size(texture->size2D().x * uv_rect.width(), texture->size2D().y * uv_rect.height());
-		float max_w = max(16.0f, rect.width() - 12.0f);
-		float max_h = max(16.0f, rect.height() - 22.0f);
-		if(size.x > max_w || size.y > max_h) {
-			float scale = min(max_w / max(1.0f, size.x), max_h / max(1.0f, size.y));
-			size *= scale;
-		}
-
-		float2 pos = (float2)(int2)(rect.center() - float2(6, 0) - size / 2);
-		// The inactive bay draws its texts first and the weapon over them (r6_bays_fs_crop:
-		// the knife over "3AP")
-		auto drawPicture = [&] {
-			out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
-			out.addFilledRect(FRect(pos, pos + size), uv_rect);
-		};
-		if(m_active_hand)
-			drawPicture();
-
 		// Render current attack mode (+ aimed zone if active) and AP cost
 		AttackMode active_mode = AttackMode::single;
 		if(m_attack_mode) {
@@ -202,10 +195,8 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FontStyle ap_style{(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::bottom};
 		res::drawText(sfont, out, label_rect, ap_style, format("%AP", ap_cost));
 		drawStackCount();
-		if(!m_active_hand) {
-			drawPicture();
-			out.setMaterial({});
-		}
+		// Retail item art can overlap the mode or AP text in either bay.
+		drawPicture(m_weapon);
 
 		if(m_weapon.proto().max_ammo > 0) {
 			// The retail cartridge scale has nineteen two-pixel marks in a 9x42 channel.

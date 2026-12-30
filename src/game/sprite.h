@@ -100,6 +100,10 @@ class Sprite {
 	bool isSequenceLooped(int seq_id) const;
 
 	int imageIndex(int seq_id, int frame_id, int dir_id) const;
+	// Authored image coordinates before the sprite-wide origin is applied.
+	IRect authoredFrameRect(int seq_id, int frame_id, int dir_id) const {
+		return m_images[imageIndex(seq_id, frame_id, dir_id)].rect;
+	}
 	IRect getRect(int seq_id, int frame_id, int dir_id) const;
 	IRect getMaxRect() const { return m_max_rect; }
 	void updateMaxRect();
