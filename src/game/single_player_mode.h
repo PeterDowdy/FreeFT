@@ -315,6 +315,7 @@ struct CampaignState;
 void addCampaignClockMs(CampaignState &, i64 calendar_ms);
 
 struct CampaignState {
+	bool starting_campaign = false; // consumed when the new stock campaign spawns
 	int scrip = 2500;
 	vector<string> squad_roster = {"Rex"};
 	string vehicle = "None (On Foot)";

@@ -16,6 +16,7 @@
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
 #include "game/retail_media.h"
+#include "game/retail_prefabs.h"
 #include "game/retail_effects.h"
 #include "game/armour.h"
 #include "game/retail_placement.h"
@@ -43,6 +44,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace game;
@@ -4984,6 +4986,127 @@ int testNavigation(const string &map_name, bool verbose) {
 	return failures;
 }
 
+// The stock Brahmin Wood opening squad, measured with Mick selected on the retail screen.
+int testStartingEquipment() {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-76s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += !ok;
+	};
+
+	struct StartingEquipment {
+		const char *name;
+		const char *hands[2];
+		const char *loaded_ammo;
+		int loaded_count;
+		vector<std::pair<const char *, int>> backpack;
+	};
+	const StartingEquipment expected[] = {
+		{"Mick", {"sharpened_spear", "stimpak"}, "", 0,
+		 {{"frag_grenade_item", 1}, {"rock", 10}, {"knife", 1}, {"sharpened_spear", 2},
+		  {"broken_bottle", 1}, {"mp5", 1}, {"booze", 1}, {"happy_pie", 1},
+		  {"nuka_cola", 1}, {"9mm_ball", 72}}},
+		{"Farsight", {"hunting_rifle", "knife"}, "762mm", 10,
+		 {{"beretta", 1}, {"762mm", 40}, {"stimpak", 10}, {"9mm_ball", 24}}},
+		{"Stitch", {"ithaca_shotgun", "knife"}, "12ga_shells", 5,
+		 {{"12ga_shells", 15}, {"first_aid_kit", 1}, {"doctors_bag", 1}, {"9mm_ball", 24},
+		  {"stimpak", 10}, {"beretta", 1}}},
+	};
+
+	const string map_name = "mission01.xml";
+	auto enter = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto verify = [&](World &world, const char *when, bool reloaded) {
+		const auto *sp = dynamic_cast<const SinglePlayerMode *>(world.gameMode());
+		check(sp && sp->pcCount() == arraySize(expected), format("%: a three-person squad", when));
+		for(int i = 0; sp && i < min(sp->pcCount(), arraySize(expected)); ++i) {
+			const auto &want = expected[i];
+			const PlayableCharacter *pc = sp->pcAt(i);
+			const Actor *actor = pc ? world.refEntity<Actor>(pc->entityRef()) : nullptr;
+			check(actor && pc->character().name() == want.name,
+				  format("%: % in squad slot %", when, want.name, i));
+			if(!actor)
+				continue;
+			const auto &inv = actor->inventory();
+			check(inv.armour().id() == "leather_armour" && inv.activeHand() == 0,
+				  format("%: % leather armour and active Hand1", when, want.name));
+			for(int hand = 0; hand < 2; ++hand) {
+				const Item &held = inv.handItem(hand);
+				int loaded_count = hand == 0 ? want.loaded_count : 0;
+				check(held.id() == want.hands[hand] && inv.handCount(hand) == 1 &&
+						  held.loadedCount() == loaded_count &&
+						  (loaded_count == 0 || held.loadedAmmo().id() == want.loaded_ammo),
+					  format("%: % Hand% is % with % rounds (got % with %)", when, want.name, hand + 1,
+							 want.hands[hand], loaded_count, held.id(), held.loadedCount()));
+			}
+
+			check(inv.size() == int(want.backpack.size()), format("%: % backpack size", when, want.name));
+			for(int n = 0; n < min(inv.size(), int(want.backpack.size())); ++n) {
+				const auto &[id, count] = want.backpack[n];
+				int expected_count = count + (reloaded && i == 1 && string(id) == "762mm" ? 1 : 0);
+				const auto &entry = inv[n];
+				check(entry.item.id() == id && entry.count == expected_count &&
+						  (string(id) != "mp5" || entry.item.loadedCount() == 0),
+					  format("%: % backpack slot % is % x% (got % x%)", when, want.name, n, id,
+							 expected_count, entry.item.id(), entry.count));
+			}
+		}
+	};
+
+	auto &campaign = SinglePlayerMode::campaignState();
+	auto saved_campaign = campaign;
+	campaign = CampaignState();
+	campaign.starting_campaign = true;
+	const auto &prefab = retailPrefabs()[0];
+	string leader = retailPrefabName(prefab);
+	campaign.squad_roster = {leader};
+	campaign.soldiers[leader] = retailPrefabSoldier(prefab);
+
+	const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
+	const string slot = format("starting_equipment_%", timestamp);
+	const auto path = saveFilePath(slot);
+	bool written = false;
+	bool attempted_write = false;
+	{
+		auto world = enter();
+		verify(*world, "Fresh campaign", false);
+		check(!campaign.starting_campaign, "Fresh-campaign equipment grant is consumed");
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const PlayableCharacter *pc = sp && sp->pcCount() > 1 ? sp->pcAt(1) : nullptr;
+		Actor *farsight = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+		const auto ammo = findProto("762mm", ProtoId::ammo);
+		check(farsight && ammo.isValid(), "Farsight can receive a distinct round for the save check");
+		if(farsight && ammo.isValid() && !fs::exists(path)) {
+			// This extra cartridge distinguishes restoring the save from granting the kit again.
+			farsight->giveItem(Item(ammo), 1);
+			attempted_write = true;
+			written = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+		}
+	}
+	check(written, "Saved the starting squad with one additional round in Farsight's backpack");
+	if(written) {
+		string loaded_map;
+		campaign = CampaignState();
+		bool loaded = SinglePlayerMode::loadCampaignSlot(slot, loaded_map) && loaded_map == map_name;
+		check(loaded, "Loaded the saved squad into Brahmin Wood");
+		if(loaded) {
+			auto world = enter();
+			verify(*world, "Reloaded campaign", true);
+		}
+		takeSaveJustLoaded();
+	}
+	if(attempted_write) {
+		std::error_code error;
+		fs::remove(path, error);
+		check(!error, "Removed the temporary test save");
+	}
+	campaign = std::move(saved_campaign);
+	return failures;
+}
+
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
 		   "Options:\n"
@@ -5000,6 +5123,7 @@ void printUsage(const char *prog) {
 		   "                   team and player, forces fight each other, save / load\n"
 		   "  --items <map>    Retail item / combat command checks (use, sentry, attack command,\n"
 		   "                   Alt-click move reserve)\n"
+		   "  --starting-equipment Check Mick's opening squad loadouts and their save round trip\n"
 		   "  --bunker-vehicles <map> Bunker vehicle checks (arrival in a vehicle, crew hits)\n"
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
@@ -5805,6 +5929,14 @@ int main(int argc, char **argv) {
 			failures += testFin24AITurn(argv[a + 1]);
 			failures += testFin28CommandedTarget(argv[a + 1]);
 			failures += testMp29OverwatchSave(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--starting-equipment") == 0) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail starting equipment checks on mission01.xml:\n");
+			int failures = testStartingEquipment();
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--encounters") == 0 && a + 1 < argc) {

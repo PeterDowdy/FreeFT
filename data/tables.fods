@@ -4502,8 +4502,8 @@
      <table:table-cell office:value-type="string">
       <text:p>items/chems/Stimpak</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.1">
-      <text:p>0.1</text:p>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>A healing chem. When injected, the chem provides immediate healing of minor wounds.</text:p>
@@ -5306,8 +5306,8 @@
      <table:table-cell office:value-type="string">
       <text:p>items/drinks/Nuka Cola</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.5">
-      <text:p>0.5</text:p>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>A bottle of Nuka-Cola, the flavored soft drink of the post-nuclear world. Warm and flat.</text:p>
@@ -5335,8 +5335,8 @@
      <table:table-cell office:value-type="string">
       <text:p>items/drinks/Booze</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.5">
-      <text:p>0.5</text:p>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>An ancient liquor, from the pre-War era.</text:p>
@@ -6759,8 +6759,8 @@
      <table:table-cell office:value-type="string">
       <text:p>items/food/Happy Pie</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.1">
-      <text:p>0.1</text:p>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>Amazingly still edible.</text:p>

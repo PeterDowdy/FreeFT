@@ -2667,6 +2667,7 @@ void MainMenuLoop::openMpCharCreate(int slot, const game::CustomSoldierDef &def)
 
 void MainMenuLoop::launchFirstMission() {
 	m_intro_starts_campaign = false;
+	SinglePlayerMode::campaignState().starting_campaign = true;
 	string target_map =
 		mapExistsInData("mission01.xml") ? string("mission01.xml") : string("bunker01.xml");
 	launchMap(target_map, false);
@@ -3227,10 +3228,11 @@ void MainMenuLoop::onDraw(Canvas2D &canvas) {
 	canvas.addFilledRect(m_back_rect);
 	canvas.setMaterial({});
 	if(m_menu_page == MenuPage::root && !m_sub_menu && m_mode == mode_normal) {
+		// The label identifies the retail game build that FreeFT targets.
 		const auto &vfont = res::getFont("liberation_16");
 		res::drawText(vfont, canvas, float2(float(m_back_rect.x() + 10), float(m_back_rect.ey() - 31)),
 				   {ColorId::white, res::retailFonts() ? ColorId::transparent : ColorId::black},
-				   "Fallout: Tactics (TM).  FreeFT");
+				   "Fallout: Tactics (TM).  v1.27, Jun  1 2001");
 	}
 	Window::draw(canvas);
 

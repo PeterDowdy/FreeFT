@@ -20,7 +20,6 @@ struct HudItemEntry {
 	int count;
 	bool is_equipped;
 
-	bool operator<(const HudItemEntry &) const;
 	bool operator==(const HudItemEntry &) const;
 };
 
