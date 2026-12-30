@@ -9,7 +9,8 @@
 
 namespace hud {
 
-void drawPortraitScanlines(Canvas2D &, FRect rect, float alpha);
+void drawInterlacedPortrait(Canvas2D &, PVImageView, FRect rect, FRect uv, FColor tint,
+							bool first_row_dark, float scanline_opacity);
 
 class HudCharIcon : public HudButton {
   public:

@@ -110,7 +110,7 @@ void HudButton::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
 
 	if(!m_retail_up_tex.empty()) {
-		bool pressed = m_is_enabled || m_highlighted_time > 0.5f;
+		bool pressed = retailTexturePressed();
 		FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
 									FColor(1.0f, 1.0f, 1.0f, alpha());
 		float2 bar_size(240.0f, 40.0f);
@@ -139,10 +139,14 @@ void HudButton::onDraw(Canvas2D &out) const {
 		if(!m_label.empty() && m_label_style != HudLabelStyle::disabled) {
 			if(m_retail_big_bar) {
 				const auto &bf = res::getFont("transformers_20");
-				FRect text_rect(rect.x() + rect.width() * 0.21f, rect.y() + 1.0f, rect.ex() - 6.0f,
-								rect.ey());
+				bool small_plate = m_retail_back_tex.starts_with("btn/small/");
+				float label_x = small_plate ? 32.0f / 125.0f : 0.21f;
+				FRect text_rect(rect.x() + rect.width() * label_x, rect.y() + (small_plate ? -2.0f : 1.0f),
+								rect.ex() - 6.0f, rect.ey());
 				Color gold = m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 										   Color(255, 200, 0, (u8)(alpha() * 255));
+				if(!m_is_greyed && m_retail_label_color)
+					gold = Color(*m_retail_label_color, u8(alpha() * 255));
 				res::drawText(bf, out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
 						m_label);
 			} else {
@@ -150,6 +154,8 @@ void HudButton::onDraw(Canvas2D &out) const {
 					m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 					pressed		? Color(255, 220, 90, (u8)(alpha() * 255)) :
 								  Color(225, 215, 190, (u8)(alpha() * 255));
+				if(!m_is_greyed && m_retail_label_color)
+					label_col = Color(*m_retail_label_color, u8(alpha() * 255));
 				res::drawText(*m_font, out, rect,
 							 {label_col, textShadowColor(), HAlign::center, VAlign::center},
 							 m_label);
@@ -224,10 +230,14 @@ void HudButton::onDraw(Canvas2D &out) const {
 		if(!m_label.empty() && m_label_style != HudLabelStyle::disabled) {
 			if(m_retail_big_bar) {
 				const auto &bf = res::getFont("transformers_20");
-				FRect text_rect(rect.x() + rect.width() * 0.21f, rect.y() + 1.0f, rect.ex() - 6.0f,
-								rect.ey());
+				bool small_plate = m_retail_back_tex.starts_with("btn/small/");
+				float label_x = small_plate ? 32.0f / 125.0f : 0.21f;
+				FRect text_rect(rect.x() + rect.width() * label_x, rect.y() + (small_plate ? -2.0f : 1.0f),
+								rect.ex() - 6.0f, rect.ey());
 				Color gold = m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 										   Color(255, 200, 0, (u8)(alpha() * 255));
+				if(!m_is_greyed && m_retail_label_color)
+					gold = Color(*m_retail_label_color, u8(alpha() * 255));
 				res::drawText(bf, out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
 						m_label);
 			} else {

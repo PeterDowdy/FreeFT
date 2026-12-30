@@ -59,11 +59,15 @@ static PImageButton makeButton(const int2 &pos, const char *title, int id = 0) {
 	char back_name[256];
 	snprintf(back_name, sizeof(back_name), "btn/big/%d", rand() % 10 + 1);
 
-	const char *font = (title && strlen(title) >= 14) ? "transformers_20" : "transformers_30";
+	const auto &large = res::getFont("transformers_30");
+	const char *font = title && res::textAdvance(large, title) > 178 ? "transformers_20" : "transformers_30";
 	ImageButtonProto proto(back_name, "btn/big/Up", "btn/big/Dn", font,
 						   FRect(58.0f / 240.0f, 0.075f, 0.98f, 0.975f));
 	proto.sound_name = "butn_bigred";
-	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
+	proto.blend_background = true;
+	if(res::retailFonts())
+		proto.text_shadow = ColorId::transparent;
+	return make_shared<ImageButton>(pos, std::move(proto), title ? title : "", ImageButton::mode_normal, id);
 }
 
 namespace {
@@ -715,7 +719,8 @@ static void drawCrtText(Canvas2D &out, const Font &font, float x, float y, Color
 		x = res::retailCentre(x, 0.0f, float(res::textAdvance(font, text)) * k);
 	out.pushViewMatrix();
 	out.mulViewMatrix(translation(float3(x, y, 0.0f)) * scaling(float3(k, crtTextScaleY(), 1.0f)));
-	res::drawText(font, out, float2(0.0f, 0.0f), {col, ColorId::black}, text);
+	res::drawText(font, out, float2(0.0f, 0.0f),
+				  {col, res::retailFonts() ? ColorId::transparent : ColorId::black}, text);
 	out.popViewMatrix();
 }
 
@@ -820,30 +825,26 @@ class SelectCharDialog : public ui::Window {
 		SoldierRPG rpg = game::retailPrefabSoldier(p);
 		auto derived = retailDerivedStats(rpg);
 		const auto &font = res::getFont("liberation_16");
-		const Color green(60, 248, 0);
-		FontStyle left{green, ColorId::black, HAlign::left, VAlign::top};
-		FontStyle right{green, ColorId::black, HAlign::right, VAlign::top};
-
-		// Hologram: grey char/big portrait tinted CRT green, with scan lines
+		// The hologram uses two opacities on alternate source rows. Compositing
+		// each row on the CRT preserves its texture beneath the fainter rows.
 		PVImageView port = res::getGuiTexture(format("char/big/%", p.key));
 		if(!port)
 			port = res::getGuiTexture(format("char/%", p.key));
 		if(port) {
-			FRect pr(float2(62, 44), float2(62, 44) + float2(port->size2D()));
-			out.setMaterial({port, IColor(FColor(0.35f, 1.0f, 0.3f, 0.92f)), SimpleBlendingMode::normal});
-			out.addFilledRect(pr);
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			for(float y = pr.y(); y < pr.ey(); y += 3.0f)
-				out.addFilledRect(FRect(pr.x(), y, pr.ex(), y + 1.0f), FColor(0.0f, 0.0f, 0.0f, 0.18f));
+			int2 size = port->size2D();
+			for(int parity = 0; parity < 2; ++parity) {
+				out.setMaterial({port, Color(108, 249, 63, parity ? 255 : 104), SimpleBlendingMode::normal});
+				for(int y = parity; y < size.y; y += 2) {
+					float v0 = float(y) / size.y, v1 = float(y + 1) / size.y;
+					out.addFilledRect(FRect(60, 40 + y, 60 + size.x, 41 + y), FRect(0, v0, 1, v1));
+				}
+			}
 			out.setMaterial({});
 		}
 
-		// Retail 02_select_char: ~10 px CRT type, name centred at x 390, SPECIAL rows 12 px apart
-		// from y 87 (labels right-aligned at 428, values at 435, ratings at 465), the derived
-		// rows from 191, the tag skills from 251; the story column at x 550 from y 72
-		const Color crt(120, 240, 120);
+		const Color crt(60, 248, 0);
 		string name = game::retailPrefabName(p);
-		drawCrtText(out, font, 390, 50, crt, name, HAlign::center);
+		drawCrtText(out, font, 390, 51, crt, name, HAlign::center);
 
 		// SPECIAL (current values) with stat.txt names and rating words
 		static const char *stat_keys[7] = {"name_strength", "name_perception", "name_endurance",
@@ -853,17 +854,17 @@ class SelectCharDialog : public ui::Window {
 											"Intelligence", "Agility", "Luck"};
 		int special[7];
 		retailSpecial(rpg, special);
-		float y = 87.0f, lh = 12.0f;
+		float y = 88.0f, lh = 12.0f;
 		for(int i = 0; i < 7; i++, y += lh) {
-			drawCrtText(out, font, 428, y, crt, locale::get(stat_keys[i], stat_names[i]), HAlign::right);
-			drawCrtText(out, font, 435, y, crt, stdFormat("%02d", special[i]));
-			drawCrtText(out, font, 465, y, crt, specialRatingWord(special[i]));
+			drawCrtText(out, font, 430, y, crt, locale::get(stat_keys[i], stat_names[i]), HAlign::right);
+			drawCrtText(out, font, 441, y, crt, stdFormat("%02d", special[i]));
+			drawCrtText(out, font, 467, y, crt, specialRatingWord(special[i]));
 		}
 
 		y = 191.0f;
 		auto row = [&](const char *label, const string &value) {
-			drawCrtText(out, font, 428, y, crt, label, HAlign::right);
-			drawCrtText(out, font, 435, y, crt, value);
+			drawCrtText(out, font, 473, y, crt, label, HAlign::right);
+			drawCrtText(out, font, 480, y, crt, value);
 			y += lh;
 		};
 		row(locale::get("name_maxHitPoints", "Hit Points"), format("%/%", derived.max_hp, derived.max_hp));
@@ -877,8 +878,8 @@ class SelectCharDialog : public ui::Window {
 
 		// "<NAME>'S STORY:"
 		string head = toUpper(name) + locale::get("charSelect_story", "'S STORY:");
-		drawCrtText(out, font, 550, 50, crt, head);
-		drawCrtWrapped(out, font, 550.0f, 72.0f, 172.0f, 11.0f, crt, game::retailPrefabStory(p));
+		drawCrtText(out, font, 550, 51, crt, head);
+		drawCrtWrapped(out, font, 550.0f, 73.0f, 172.0f, 11.0f, crt, game::retailPrefabStory(p));
 
 		// CHARACTER SELECTION title plate
 		const auto &stencil = res::getFont("transformers_30");
@@ -3216,8 +3217,9 @@ void MainMenuLoop::onDraw(Canvas2D &canvas) {
 	canvas.setMaterial({});
 	if(m_menu_page == MenuPage::root && !m_sub_menu && m_mode == mode_normal) {
 		const auto &vfont = res::getFont("liberation_16");
-		res::drawText(vfont, canvas, float2(float(m_back_rect.x() + 10), float(m_back_rect.ey() - 22)),
-				   {ColorId::white, ColorId::black}, "Fallout: Tactics (TM).  FreeFT");
+		res::drawText(vfont, canvas, float2(float(m_back_rect.x() + 10), float(m_back_rect.ey() - 31)),
+				   {ColorId::white, res::retailFonts() ? ColorId::transparent : ColorId::black},
+				   "Fallout: Tactics (TM).  FreeFT");
 	}
 	Window::draw(canvas);
 

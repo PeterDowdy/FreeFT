@@ -65,6 +65,27 @@ namespace {
 		{rbtn_menu, "menu", "MNU", "MNU", "Menu (Esc)", "Menu (Esc)", layer_options},
 	};
 
+	// A game-bar shortcut returns to its raised artwork after the mouse is released,
+	// including when the shortcut opened a layer.
+	class HudGameBarButton : public HudToggleButton {
+	  public:
+		using HudToggleButton::HudToggleButton;
+
+	  protected:
+		bool onInput(const InputEvent &event) override {
+			if(event.mouseButtonDown(InputButton::left))
+				m_pressed = !isGreyed() && isMouseOver(event);
+			else if(event.mouseButtonUp(InputButton::left))
+				m_pressed = false;
+			return HudToggleButton::onInput(event);
+		}
+
+		bool retailTexturePressed() const override { return m_pressed && isHighlighted(); }
+
+	  private:
+		bool m_pressed = false;
+	};
+
 	struct StanceButton {
 		Stance stance_id;
 		HudIcon icon_id;
@@ -242,11 +263,12 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 		for(int n = 0; n < arraySize(s_right_buttons); n++) {
 			FRect br(float2(s_right_btn_origin.x, y),
 					 float2(s_right_btn_origin.x, y) + s_right_btn_size);
-			PHudButton button(new HudToggleButton(br, s_right_buttons[n].id));
+			PHudButton button(new HudGameBarButton(br, s_right_buttons[n].id));
 			button->setLabel(s_right_buttons[n].sp_label);
 			button->setTooltip(
 				locale::helpText(s_right_buttons[n].help_key, s_right_buttons[n].sp_tooltip).c_str());
 			button->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+			button->setRetailLabelColor(ColorId::white);
 			m_hud_buttons.emplace_back(std::move(button));
 			y += s_right_btn_size.y + s_right_btn_gap;
 		}
@@ -619,10 +641,10 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		for(int i = 0; i < min(6, int(m_group_icons.size())); i++) {
 			if(!m_group_icons[i])
 				continue;
-			float2 pos = r.min() + float2(403 + 57 * i, 47);
-			out.setMaterial({m_group_icons[i], Color(110, 255, 47), SimpleBlendingMode::normal});
-			out.addFilledRect(FRect(pos, pos + float2(49, 65)));
-			drawPortraitScanlines(out, FRect(pos, pos + float2(49, 65)), alpha());
+			float2 pos = r.min() + float2(403 + 57 * i, 46);
+			drawInterlacedPortrait(out, m_group_icons[i], FRect(pos, pos + float2(49, 66)),
+								  FRect(0, 0, 1, 1), FColor(Color(110, 255, 64, u8(alpha() * 255))),
+								  true, 0.37f);
 		}
 		out.setMaterial({});
 	}

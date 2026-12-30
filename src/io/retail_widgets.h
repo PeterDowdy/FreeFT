@@ -72,8 +72,9 @@ inline string wrap(const Font &font, const string &src, float max_width) {
 
 // btn/small/0 bar + up/dn LED, label in def_style.cfg color_buttonYellow (196,160,40).
 inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &label, bool hover,
-							bool disabled = false) {
-	if(auto bar = res::getGuiTexture("btn/small/0")) {
+							bool disabled = false, const char *plate = "btn/small/0",
+							const char *up = "btn/small/up", const char *down = "btn/small/dn") {
+	if(auto bar = res::getGuiTexture(plate)) {
 		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(r);
 	} else {
@@ -81,7 +82,7 @@ inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &labe
 		canvas.addFilledRect(r, FColor(0.25f, 0.22f, 0.15f, 1.0f));
 	}
 	float led_w = 27.0f * r.height() / 24.0f;
-	if(auto led = res::getGuiTexture(hover && !disabled ? "btn/small/dn" : "btn/small/up")) {
+	if(auto led = res::getGuiTexture(hover && !disabled ? down : up)) {
 		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(r.x(), r.y(), r.x() + led_w, r.y() + r.height() * 22.0f / 24.0f));
 	}

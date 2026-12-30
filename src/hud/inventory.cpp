@@ -234,11 +234,12 @@ HudInventory::HudInventory(const FRect &target_rect)
 			m_buttons.emplace_back(std::move(item));
 		}
 
-	// Retail r3_inv / 15_mission1_inventory: DONE is a btn/med plate with the red lamp
+	// Retail r3_inv / 15_mission1_inventory: DONE is a btn/small plate with the red lamp
 	m_button_done =
-		make_shared<HudClickButton>(FRect(float2(220.0f, 432.0f), float2(345.0f, 457.0f)));
+		make_shared<HudClickButton>(FRect(float2(220.0f, 432.0f), float2(345.0f, 456.0f)));
 	m_button_done->setLabel(locale::get("genericGui_done", "DONE"));
-	m_button_done->setRetailTextures("btn/med/7", "btn/med/up", "btn/med/dn", true);
+	m_button_done->setRetailLabelColor(Color(230, 200, 75));
+	m_button_done->setRetailTextures("btn/small/2", "btn/small/up", "btn/small/dn", true);
 	attach(m_button_done);
 
 	m_button_up = make_shared<HudClickButton>(FRect(float2(142.0f, 434.0f), float2(157.0f, 449.0f)), -1);
@@ -295,7 +296,7 @@ FRect HudInventory::crtRect() const {
 
 FRect HudInventory::armourSlotRect() const {
 	FRect r = rect();
-	return FRect(r.x() + 222.0f, r.y() + 338.0f, r.x() + 356.0f, r.y() + 394.0f);
+	return FRect(r.x() + 226.0f, r.y() + 338.0f, r.x() + 360.0f, r.y() + 394.0f);
 }
 
 bool HudInventory::matchesFilter(const Item &item) const {
@@ -769,9 +770,6 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 			return 0;
 		return (int)std::lround(inv.armour().proto().damageResistance(dt) * 100.0f);
 	};
-	bool sealed = !inv.armour().isDummy() &&
-				  (inv.armour().proto().class_id == ArmourClass::environmental ||
-				   inv.armour().proto().class_id == ArmourClass::power);
 	struct Resist {
 		const char *label;
 		int dt, dr;
@@ -779,7 +777,7 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	Resist resists[6] = {
 		{"Normal", armDt(DamageType::bullet), armDr(DamageType::bullet)},
 		{"Fire", armDt(DamageType::fire), armDr(DamageType::fire)},
-		{"Gas", sealed ? 2 : 0, clamp(special[2] * 5 + (sealed ? 30 : 0), 0, 95)},
+		{"Gas", armDt(DamageType::gas), armDr(DamageType::gas)},
 		{"Explode", armDt(DamageType::explosive), armDr(DamageType::explosive)},
 		{"Energy", max(armDt(DamageType::laser), armDt(DamageType::plasma)),
 		 max(armDr(DamageType::laser), armDr(DamageType::plasma))},
@@ -799,9 +797,9 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	// Retail CRT type is ~10 px: liberation_16 drawn at 2/3 scale
 	const float k = res::textScale(0.66f);
 	Color crt_col(60, 248, 0, (u8)(255 * a));
-	Color crt_shadow(0, 0, 0, (u8)(160 * a));
+	Color crt_shadow = ColorId::transparent;
 	auto text = [&](float x, float y, const string &str, bool right = false) {
-		float tw = right ? float(small_font.evalExtents(str).width()) * k : 0.0f;
+		float tw = right ? float(res::textAdvance(small_font, str)) * k : 0.0f;
 		out.pushViewMatrix();
 		out.mulViewMatrix(translation(float3(r.x() + x - tw, r.y() + y, 0.0f)) *
 						  scaling(float3(k, k, 1.0f)));
@@ -810,8 +808,8 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	};
 	auto rule = [&](float y) {
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(r.x() + 214.0f, r.y() + y, r.x() + 366.0f, r.y() + y + 1.0f),
-						  FColor(0.40f, 0.90f, 0.40f, 0.85f * a));
+		out.addFilledRect(FRect(r.x() + 217.0f, r.y() + y, r.x() + 362.0f, r.y() + y + 1.0f),
+						  Color(60, 248, 0, (u8)(255 * a)));
 		out.setMaterial({});
 	};
 
@@ -856,13 +854,13 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 		text(316.0f, 58.0f + i * 10.0f, s_stat_labels[i]);
 		text(352.0f, 58.0f + i * 10.0f, stdFormat("%d", special[i]), true);
 	}
-	text(218.0f, 138.0f, "Hit Points:");
-	text(362.0f, 138.0f, stdFormat("%d/%d", actor->hitPoints(), max_hp), true);
-	rule(152.0f);
-	text(218.0f, 156.0f, wname);
-	text(218.0f, 167.0f, stdFormat("%s   Rng: %d", dmg_str.c_str(), rng));
+	text(218.0f, 140.0f, "Hit Points:");
+	text(361.0f, 140.0f, stdFormat("%d/%d", actor->hitPoints(), max_hp), true);
+	rule(153.0f);
+	text(218.0f, 158.0f, wname);
+	text(218.0f, 168.0f, dmg_str);
+	text(298.0f, 168.0f, stdFormat("Rng: %d", rng));
 	// Retail "Ammo: 30/30 [Ball]": the rounds loaded in the active hand's weapon (r3_inv)
-	float shift = 0.0f;
 	if(!w.isDummy() && w.needAmmo() && w.maxAmmo() > 0) {
 		auto loaded = inv.ammo();
 		string line = stdFormat("Ammo: %d/%d", loaded.count, w.maxAmmo());
@@ -870,13 +868,12 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 			if(const char *variant = retailAmmoVariant(loaded.item.proto().id))
 				line += stdFormat(" [%s]", variant);
 		text(218.0f, 178.0f, line);
-		shift = 10.5f;
 	}
-	rule(181.0f + shift);
-	text(236.0f, 186.0f + shift, stdFormat("Armor Class: %d", ac));
+	rule(192.0f);
+	text(236.0f, 197.0f, stdFormat("Armor Class: %d", ac));
 	for(int i = 0; i < 6; i++) {
-		text(246.0f, 197.0f + shift + i * 10.5f, resists[i].label);
-		text(296.0f, 197.0f + shift + i * 10.5f,
+		text(246.0f, 207.0f + i * 10.0f, resists[i].label);
+		text(296.0f, 207.0f + i * 10.0f,
 			 stdFormat("%d/%d%%", resists[i].dt, resists[i].dr));
 	}
 }
@@ -966,7 +963,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			res::getFont("transformers_20")
 				.draw(out,
 					  FRect(arm_rect.x(), rect().y() + 305.0f, arm_rect.ex(), rect().y() + 329.0f),
-					  {(IColor)mulAlpha(FColor(0.88f, 0.75f, 0.30f, 1.0f), a),
+					  {(IColor)mulAlpha(FColor(Color(230, 200, 75)), a),
 					   (IColor)mulAlpha(ColorId::black, a), HAlign::center, VAlign::center},
 					  "ARMOR");
 			bool armour_lifted = m_drag_from_armour && m_dragging;
@@ -1017,7 +1014,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			}
 			FColor w_col = cur_w > max_w		   ? FColor(1.0f, 0.32f, 0.28f, 1.0f) :
 						   cur_w > max_w * 0.80f ? FColor(1.0f, 0.80f, 0.25f, 1.0f) :
-												   FColor(0.65f, 0.96f, 0.68f, 1.0f);
+												   FColor(Color(60, 248, 0));
 			// Clickable category filter bar at top-left of back/lequip.zar
 			FRect fbar = filterBarRect();
 			bool fhover = fbar.contains(float2(m_last_mouse_pos));
@@ -1029,7 +1026,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			}
 			const char *fname = s_filter_names[clamp((int)m_filter, 0, (int)InvFilter::count - 1)];
 			res::drawText(small_font, out, float2(fbar.x() + 13.0f, fbar.y() + 7.0f),
-							{Color(65, 235, 75, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
+							{Color(60, 248, 0, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
 							fname);
 			if(fhover) {
 				float tri_cx = floor(fbar.ex() - 12.0f);

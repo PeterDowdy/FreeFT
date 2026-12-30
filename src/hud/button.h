@@ -51,6 +51,7 @@ class HudButton : public HudWidget {
 							   float alpha = 1.0f, float clamp_min_x = -1e9f,
 							   float clamp_max_x = 1e9f);
 
+	void setRetailLabelColor(Color color) { m_retail_label_color = color; }
 	void setIconTint(FColor tint) { m_icon_tint = tint; }
 	void setIcon(HudIcon icon) { m_icon_id = icon; }
 	void setAccelerator(int accel) { m_accelerator = accel; }
@@ -62,6 +63,7 @@ class HudButton : public HudWidget {
 	void onDraw(Canvas2D &) const override;
 	bool onInput(const InputEvent &) override;
 	void onClick();
+	virtual bool retailTexturePressed() const { return m_is_enabled || m_highlighted_time > 0.5f; }
 
 	PVImageView m_icons_tex;
 	Maybe<HudIcon> m_icon_id;
@@ -70,6 +72,7 @@ class HudButton : public HudWidget {
 	string m_retail_up_tex;
 	string m_retail_dn_tex;
 	bool m_retail_big_bar = false;
+	Maybe<Color> m_retail_label_color;
 
 	string m_label;
 	string m_tooltip;
