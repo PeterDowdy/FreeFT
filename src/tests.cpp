@@ -2494,6 +2494,10 @@ static void testUi8RetailBitmapFont() {
 	for(int x : {0, 3, 7, 9})
 		px(int2(x, 0)) = IColor(255, 0, 255, 0);
 	px(int2(4, 2)) = IColor(255, 255, 255, 255);
+	px(int2(4, 1)).a = 25;
+	px(int2(5, 1)).a = 26;
+	px(int2(6, 1)).a = 229;
+	px(int2(7, 1)).a = 230;
 	auto font = makeRetailBitmapFont(std::move(img));
 	CHECK(font.hasValue());
 	if(font) {
@@ -2509,6 +2513,9 @@ static void testUi8RetailBitmapFont() {
 		}
 		CHECK(font->core.lineHeight() == 4);
 		// the marker row is cleared so it never shows
+		const auto coverage = font->image.pixels<IColor>();
+		CHECK(coverage(int2(4, 1)).a == 0 && coverage(int2(5, 1)).a == 26);
+		CHECK(coverage(int2(6, 1)).a == 229 && coverage(int2(7, 1)).a == 255);
 		CHECK(font->image.pixels<IColor>()(int2(3, 0)).a == 0);
 	}
 	Image blank(int2(4, 4), IColor(255, 255, 255, 0));

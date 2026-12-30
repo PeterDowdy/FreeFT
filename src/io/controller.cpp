@@ -7155,7 +7155,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f * k, card.ex() - 3.0f, card.y() + 19.0f * k);
 		if(sp && !active)
 			name_rect = name_rect + float2(1, 1);
-		res::drawText(font, canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
+		const auto shadow = sp && res::retailFonts() ? ColorId::transparent : ColorId::black;
+		res::drawText(font, canvas, name_rect, {name_col, shadow, HAlign::center, VAlign::center},
 				  name);
 		if(alive && hp_frac > 0.0f) {
 			float x = card.x() + (active ? 7 : 8);
@@ -7307,7 +7308,11 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		return m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
 	};
 
-	// Draw explored scenery on black. Leave unexplored tiles and hidden actors out.
+	// Draw explored scenery on black. SP clips in radar space, where the CRT can
+	// display known scenery beyond the old world-space radius at its corners.
+	auto onRadar = [&](float2 lo, float2 hi) {
+		return hi.x >= crt.x() && lo.x < crt.ex() && hi.y >= crt.y() && lo.y < crt.ey();
+	};
 	FColor wall_col(0, 1, 0, 1);
 	int tcount = m_world->tileCount();
 	for(int i = 0; i < tcount; i++) {
@@ -7318,7 +7323,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		float3 c = bb.center();
 		float dx = c.x - center_w.x;
 		float dz = c.z - center_w.z;
-		if(dx * dx + dz * dz > max_r_sq)
+		if(!sp && dx * dx + dz * dz > max_r_sq)
 			continue;
 		if(fowStateAt(c.x, c.z) == 0)
 			continue;
@@ -7326,6 +7331,10 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			// Project each footprint through the same isometric transform as the walls.
 			float2 corners[] = {toRadar(bb.min().x, bb.min().z), toRadar(bb.min().x, bb.max().z),
 								toRadar(bb.max().x, bb.max().z), toRadar(bb.max().x, bb.min().z)};
+			float2 lo = vmin(vmin(corners[0], corners[1]), vmin(corners[2], corners[3]));
+			float2 hi = vmax(vmax(corners[0], corners[1]), vmax(corners[2], corners[3]));
+			if(sp && !onRadar(lo, hi))
+				continue;
 			const IColor green(0, 100, 0);
 			canvas.addQuads(corners, {}, {green, green, green, green});
 			continue;
@@ -7338,7 +7347,8 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			p0 = toRadar(c.x, bb.min().z);
 			p1 = toRadar(c.x, bb.max().z);
 		}
-		canvas.addSegment(p0, p1, wall_col);
+		if(!sp || onRadar(vmin(p0, p1), vmax(p0, p1)))
+			canvas.addSegment(p0, p1, wall_col);
 	}
 
 	// Doors & Actors
@@ -9325,6 +9335,17 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	// gone: retail shows neither
 }
 
+// Retail drums use a two-pixel gap between their 13-pixel digit cells.
+static void drawRetailDrum(Canvas2D &canvas, float2 origin, Str digits, float scale = 1.0f) {
+	const auto &font = res::getFont("bos_spin_large");
+	canvas.pushViewMatrix();
+	canvas.mulViewMatrix(translation(float3(origin.x, origin.y, 0.0f)) * scaling(scale));
+	for(int i = 0; i < digits.size(); ++i)
+		res::drawText(font, canvas, float2(float(i * 15), 0.0f),
+					  {Color(254, 254, 252), ColorId::transparent}, digits.substr(i, 1));
+	canvas.popViewMatrix();
+}
+
 void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	// Skill values and sneak state: the active SoldierRPG, or in MP the sheet this client sent
@@ -9364,9 +9385,11 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	const auto &tfont = res::getFont("bos_large");
+	const bool retail_sp_font = sp && res::retailFonts();
+	const float title_offset = retail_sp_font ? -w / 200.0f : 0.0f;
 	res::drawText(tfont, canvas,
 			   FRect(panel.x() + w * 0.16f, panel.y() + h * (28.0f / 472.0f),
-					 panel.x() + w * 0.84f, panel.y() + h * (64.0f / 472.0f)),
+					 panel.x() + w * 0.84f, panel.y() + h * (64.0f / 472.0f)) + float2(title_offset, 0),
 			   {Color(230, 200, 75), ColorId::transparent, HAlign::center, VAlign::center}, "SKILLDEX");
 
 	struct SkilldexRow {
@@ -9402,9 +9425,12 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
 					  skill_values[s_rows[i].skill_idx] :
 					  0;
-		res::drawText(res::getFont("bos_spin_large"), canvas, val_box,
-				 {ColorId::white, ColorId::transparent, HAlign::center, VAlign::center},
-				  stdFormat("%03d", pct));
+		string digits = stdFormat("%03d", pct);
+		if(retail_sp_font)
+			drawRetailDrum(canvas, val_box.min() + float2(2, 5) * (w / 200.0f), digits, w / 200.0f);
+		else
+			res::drawText(res::getFont("bos_spin_large"), canvas, val_box,
+						  {ColorId::white, ColorId::transparent, HAlign::center, VAlign::center}, digits);
 	}
 	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
 	for(int i = 0; i < 8; i++) {
@@ -9674,7 +9700,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 
 	Color phosphor(60, 248, 0);
 	Color gold(255, 210, 60);
-	Color ink(32, 24, 14);
+	const bool retail_sp_font = sp && res::retailFonts();
+	Color ink = retail_sp_font ? Color(20, 20, 0) : Color(32, 24, 14);
 
 	auto capitalizeWords = [](string s) {
 		bool cap = true;
@@ -9792,11 +9819,15 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		res::drawText(stencil_big, canvas,
 						 FRect(panel.x() + w * (7.0f / 800.0f), sy - 6.0f,
 							   panel.x() + w * (37.0f / 800.0f), sy + sh - 3.0f),
-						 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
+						 {plate_yellow, retail_sp_font ? ColorId::transparent : ColorId::black,
+						  HAlign::center, VAlign::center},
 						 s_special_abbr[i]);
-		res::getFont("bos_spin_large")
-			.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
-				  stdFormat("%02d", specials[i].second));
+		string digits = stdFormat("%02d", specials[i].second);
+		if(retail_sp_font)
+			drawRetailDrum(canvas, drum.min() + float2(3, -1), digits);
+		else
+			res::getFont("bos_spin_large")
+				.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center}, digits);
 		res::drawText(font, canvas, lbl,
 				  {hov ? Color(255, 245, 130) : phosphor, ColorId::transparent, HAlign::left,
 				   VAlign::center},
@@ -9986,20 +10017,30 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				  stdFormat("XP: %d  (Level %d)", rpg->xp, rpg->level));
 	}
 
-	// Skill Points drum above upper-right CRT
-	FRect sp_drum(panel.x() + w * (484.0f / 800.0f), panel.y() + h * (38.0f / 472.0f),
-				  panel.x() + w * (522.0f / 800.0f), panel.y() + h * (56.0f / 472.0f));
-	res::getFont("bos_spin_large")
-		.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
-			  stdFormat("%02d", rpg->skill_points));
-	res::drawText(stencil_big, canvas,
-					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y(),
-						   panel.x() + w * (400.0f / 800.0f), sp_drum.ey() + 2.0f),
-					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "SKILLS");
-	res::drawText(stencil_big, canvas,
-					 FRect(panel.x() + w * (528.0f / 800.0f), sp_drum.y(),
-						   panel.x() + w * (580.0f / 800.0f), sp_drum.ey() + 2.0f),
-					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "PTS.");
+	// Skill Points drum above upper-right CRT.
+	FRect sp_drum(pos(484, 38), pos(522, 56));
+	string point_digits = stdFormat("%02d", rpg->skill_points);
+	if(retail_sp_font && point_digits.size() == 2)
+		drawRetailDrum(canvas, pos(493, 40), point_digits);
+	else
+		res::getFont("bos_spin_large")
+			.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+				  point_digits);
+	const auto skill_title_shadow = retail_sp_font ? ColorId::transparent : ColorId::black;
+	float2 title_shift = retail_sp_font ? float2(3, 2) : float2(0);
+	res::drawText(stencil_big, canvas, FRect(pos(322, 38), pos(400, 58)) + title_shift,
+				  {plate_yellow, skill_title_shadow, HAlign::left, VAlign::center}, "SKILLS");
+	float2 points_shift = retail_sp_font ? float2(2, 2) : float2(0);
+	res::drawText(stencil_big, canvas, FRect(pos(528, 38), pos(580, 58)) + points_shift,
+				  {plate_yellow, skill_title_shadow, HAlign::left, VAlign::center}, "PTS.");
+
+	// The empty skill-point drum leaves the slider parked on the first row.
+	if(sp && !preview && rpg->skill_points == 0 && m_charsheet_alloc_history.empty()) {
+		retail_ui::drawGui(canvas, "btn/sk_slider", FRect(pos(554, 58), pos(597, 87)));
+		const FColor disabled(0.7f, 0.7f, 0.7f, 1.0f);
+		retail_ui::drawGui(canvas, "btn/splus_up", FRect(pos(578, 62), pos(592, 72)), disabled);
+		retail_ui::drawGui(canvas, "btn/sminus_up", FRect(pos(578, 73), pos(592, 83)), disabled);
+	}
 
 	// Upper-right CRT: skills in retail order
 	static const char *s_skill_descs[18] = {
@@ -10023,6 +10064,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		"OUTDOORSMAN: Avoiding random wasteland encounters and wilderness survival.",
 	};
 	int count = min(18, (int)rpg->skill_count);
+	int tagged_level = retail_sp_font ? 160 : 196;
+	const Color tagged_color(tagged_level, tagged_level, tagged_level);
 	for(int i = 0; i < count; i++) {
 		FRect row = charSheetSkillRowRect(panel, i);
 		bool hovered = pointInRect(mpos, row);
@@ -10034,7 +10077,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 						rpg->skills[i] > m_charsheet_saved_skills[i];
 		bool tagged = std::find(rpg->tag_skills.begin(), rpg->tag_skills.end(), i) !=
 					  rpg->tag_skills.end();
-		Color col = hovered ? gold : tagged ? Color(196, 196, 196) : phosphor;
+		Color col = hovered ? gold : tagged ? tagged_color : phosphor;
 		string full_name = string(rpg->skillName(i));
 		string val = stdFormat("%d%%", rpg->skills[i]);
 		FRect plus_r = charSheetSkillPlusRect(row);
@@ -10078,10 +10121,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	}
 	const bool show_bio_heading = hover_desc.empty() && m_modal_status.empty() && rpg->skill_points == 0;
 	if(show_bio_heading) {
-		res::drawText(res::getFont("bos_tallthin"), canvas, pos(315, 269), {ink, ColorId::transparent},
+		res::drawText(res::getFont("bos_tallthin"), canvas, retail_sp_font ? pos(317, 270) : pos(315, 269),
+					  {ink, ColorId::transparent},
 					  name);
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(FRect(pos(315, 297), pos(590, 298)), FColor(0.20f, 0.16f, 0.10f));
+		canvas.addFilledRect(FRect(pos(315, 297), pos(590, 298)),
+								 retail_sp_font ? FColor(ink) : FColor(0.20f, 0.16f, 0.10f));
 		canvas.setMaterial({});
 	}
 	string wrapped_note = wrapText(font, note_txt, (show_bio_heading ? 227.0f : note.width()) * sx);

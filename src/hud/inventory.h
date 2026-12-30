@@ -25,7 +25,7 @@ struct HudItemEntry {
 
 class HudItemButton : public HudButton {
   public:
-	HudItemButton(const FRect &rect);
+	HudItemButton(const FRect &rect, float2 art_offset);
 
 	void setEntry(const HudItemEntry &);
 	const HudItemEntry &entry() const { return m_entry; }
@@ -41,6 +41,7 @@ class HudItemButton : public HudButton {
 	void onDraw(Canvas2D &) const override;
 
 	HudItemEntry m_entry;
+	float2 m_art_offset;
 	double m_drop_count;
 	float m_drop_diff;
 	float2 m_drop_start_pos;
