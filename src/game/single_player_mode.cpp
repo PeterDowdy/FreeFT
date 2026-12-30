@@ -67,7 +67,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.lck = 5;
 		rpg.tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 	} else if(name == "Stitch") {
-		rpg.portrait_icon = "mp_hm04";
+		rpg.portrait_icon = "CORE_rec_hm09";
 		rpg.str = 5;
 		rpg.per = 6;
 		rpg.end = 6;
@@ -78,7 +78,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.tag_skills = {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science};
 	} else if(name == "Farsight") {
 		rpg.actor_proto = "female";
-		rpg.portrait_icon = "mp_hf01";
+		rpg.portrait_icon = "CORE_rec_hf03";
 		rpg.str = 5;
 		rpg.per = 9;
 		rpg.end = 5;
@@ -587,18 +587,19 @@ vector<string> SinglePlayerMode::listSaveSlots() {
 
 // Portrait of a squad member (gui/char/<icon>); same fallbacks as the squad spawn
 static string squadPortraitIcon(const string &name, const SoldierRPG &rpg) {
+	// Recognize the placeholder portraits written by older campaign saves.
+	if(name == "Farsight" && (rpg.portrait_icon.empty() || rpg.portrait_icon == "mp_hf01"))
+		return "CORE_rec_hf03";
+	if(name == "Stitch" && (rpg.portrait_icon.empty() || rpg.portrait_icon == "mp_hm04"))
+		return "CORE_rec_hm09";
 	if(!rpg.portrait_icon.empty())
 		return rpg.portrait_icon;
 	if(name == "Mick")
 		return "CORE_prefab1";
 	if(name == "Rex")
 		return "CORE_rex";
-	if(name == "Farsight")
-		return "mp_hf01";
 	if(name == "Jax")
 		return "CORE_prefab4";
-	if(name == "Stitch")
-		return "mp_hm04";
 	if(name == "Ice")
 		return "mp_hf02";
 	return rpg.actor_proto == "female" ? "mp_hf01" : "CORE_prefab1";

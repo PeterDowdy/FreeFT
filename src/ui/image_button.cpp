@@ -32,7 +32,8 @@ ImageButtonProto::ImageButtonProto(Str back_tex, Str up_tex, Str down_tex, Str f
 ImageButton::ImageButton(const int2 &pos, ImageButtonProto proto, Str text, Mode mode, int id)
 	: Window(IRect(pos, pos + proto.rect.size()), ColorId::transparent), m_proto(std::move(proto)),
 	  m_id(id), m_mode(mode) {
-	setBackground(m_proto.back);
+	if(!m_proto.blend_background)
+		setBackground(m_proto.back);
 	setText(text);
 
 	m_is_enabled = true;
@@ -51,6 +52,11 @@ void ImageButton::setText(Str text) {
 }
 
 void ImageButton::drawContents(Canvas2D &out) const {
+	if(m_proto.blend_background && m_proto.back) {
+		out.setMaterial({m_proto.back, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(IRect(m_proto.back->size2D()));
+	}
+
 	bool is_pressed = m_mode == mode_toggle	   ? m_is_pressed ^ m_mouse_press :
 					  m_mode == mode_toggle_on ? m_is_pressed || m_mouse_press :
 												 m_mouse_press;
@@ -69,7 +75,7 @@ void ImageButton::drawContents(Canvas2D &out) const {
 			pos += int2(2, 2);
 		// Retail menu label fill #E6C84B, no hover change (retail4, r4_menu_hover_crop)
 		res::drawText(*m_proto.font, out, (float2)pos,
-						   {m_is_enabled ? Color(230, 200, 75) : ColorId::gray, ColorId::black},
+						   {m_is_enabled ? Color(230, 200, 75) : ColorId::gray, m_proto.text_shadow},
 						   m_text);
 	}
 }

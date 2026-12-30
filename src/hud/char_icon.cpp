@@ -29,8 +29,21 @@ static void drawScanlines(Canvas2D &out, FRect rect, FColor tint) {
 	out.setMaterial({});
 }
 
-void drawPortraitScanlines(Canvas2D &out, FRect rect, float alpha) {
-	drawScanlines(out, rect, FColor(0, 0, 0, 0.54f * alpha));
+void drawInterlacedPortrait(Canvas2D &out, PVImageView icon, FRect rect, FRect uv, FColor tint,
+							bool first_row_dark, float scanline_opacity) {
+	// Alternate translucent rows to let the CRT surface show through the portrait.
+	int height = int(rect.height());
+	for(int parity = 0; parity < 2; ++parity) {
+		float opacity = (parity == 0) == first_row_dark ? scanline_opacity : 1.0f;
+		out.setMaterial({icon, IColor(mulAlpha(tint, opacity)), SimpleBlendingMode::normal});
+		for(int y = parity; y < height; y += 2) {
+			FRect row(rect.x(), rect.y() + y, rect.ex(), rect.y() + y + 1);
+			FRect tex_row(uv.x(), uv.y() + uv.height() * y / height, uv.ex(),
+						  uv.y() + uv.height() * (y + 1) / height);
+			out.addFilledRect(row, tex_row);
+		}
+	}
+	out.setMaterial({});
 }
 
 void HudCharIcon::onDraw(Canvas2D &out) const {
@@ -52,19 +65,22 @@ void HudCharIcon::onDraw(Canvas2D &out) const {
 	FColor color(lerp(FColor(ColorId::red), FColor(ColorId::green), hp_value));
 	color = lerp(color, in_bar ? FColor(0.84f, 0.96f, 0.48f) : FColor(m_style.enabled_color), 0.5f);
 
-	out.setMaterial({icon, IColor(mulAlpha(color, alpha()))});
 	if(in_bar) {
 		// The 63x72 tactical window shows rows 6 through 77 of a 63x85 portrait.
-		out.addFilledRect(image_rect, FRect(0.0f, 6.0f / 85.0f, 1.0f, 78.0f / 85.0f));
-		drawScanlines(out, image_rect, FColor(0.11f, 0.10f, 0.08f, 0.70f * alpha()));
+		drawInterlacedPortrait(out, icon, image_rect, FRect(0, 6.0f / 85.0f, 1, 78.0f / 85.0f),
+							  mulAlpha(color, alpha()), false, 0.39f);
 	} else {
+		out.setMaterial({icon, IColor(mulAlpha(color, alpha()))});
 		out.addFilledRect(image_rect);
-		drawPortraitScanlines(out, image_rect, alpha());
+		drawScanlines(out, image_rect, FColor(0, 0, 0, 0.54f * alpha()));
 	}
 
 	if(m_max_hp) {
-		const auto &sfont = res::getFont("liberation_16");
-		FRect inset = in_bar ? FRect(rect.x() + 1, rect.y(), rect.ex(), rect.ey() + 3) : rect.inset(float2(2, 1));
+		bool retail_label = in_bar && res::retailFonts();
+		const auto &sfont = res::getFont(retail_label ? "bos_lite" : "liberation_16");
+		float baseline_offset = retail_label ? 4.0f : 3.0f;
+		FRect inset = in_bar ? FRect(rect.x() + 1, rect.y(), rect.ex(), rect.ey() + baseline_offset) :
+							 rect.inset(float2(2, 1));
 		if(hp_value <= 0.0f) {
 			res::drawText(sfont, out, inset, {Color(255, 70, 70), ColorId::black, HAlign::left, VAlign::bottom},
 					   "DEAD");

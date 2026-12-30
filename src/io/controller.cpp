@@ -3,11 +3,13 @@
 // Modified in fork by Peter Dowdy (2026)
 
 #include "io/controller.h"
+#include "hud/char_icon.h"
 #include "sys/retail_markup.h"
 
 #include "audio/device.h"
 #include "game/actor.h"
 #include "game/retail_formulas.h"
+#include "game/retail_prefabs.h"
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
 #include "game/retail_effects.h"
@@ -43,6 +45,7 @@
 #include "hud/options.h"
 #include "hud/target_info.h"
 #include "io/save_load_screen.h"
+#include "io/retail_widgets.h"
 #include "res_manager.h"
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
@@ -280,7 +283,8 @@ static void parseLocaleText(const string &text, std::map<string, string> &out) {
 	}
 }
 
-static string wrapText(const Font &font, const string &text, float max_width) {
+static string wrapText(const Font &font, const string &text, float max_width,
+					   bool use_advance = false) {
 	string result;
 	size_t start = 0;
 	while(start <= text.size()) {
@@ -296,7 +300,9 @@ static string wrapText(const Font &font, const string &text, float max_width) {
 			string line;
 			for(const auto &word : words) {
 				string candidate = line.empty() ? word : (line + " " + word);
-				if(!line.empty() && float(font.evalExtents(candidate).width()) > max_width) {
+				float width = use_advance ? float(res::textAdvance(font, candidate)) :
+										 float(font.evalExtents(candidate).width());
+				if(!line.empty() && width > max_width) {
 					if(!result.empty())
 						result.push_back('\n');
 					result += line;
@@ -609,43 +615,40 @@ static FRect charSheetTabRect(const FRect &panel, int tab_idx) {
 	float x0 = panel.x() + w * (12.0f / 800.0f);
 	float x1 = panel.x() + w * (290.0f / 800.0f);
 	float tab_w = (x1 - x0) / 3.0f;
-	float y0 = panel.y() + h * (332.0f / 472.0f);
-	float y1 = panel.y() + h * (354.0f / 472.0f);
+	float y0 = panel.y() + h * (324.0f / 472.0f);
+	float y1 = panel.y() + h * (346.0f / 472.0f);
 	float tx = x0 + float(tab_idx) * tab_w;
 	return FRect(tx, y0, tx + tab_w - 2.0f, y1);
 }
 
 static FRect charSheetDoneBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (322.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
-				 panel.x() + w * (452.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+	return FRect(panel.x() + w * (320.0f / 800.0f), panel.y() + h * (442.0f / 472.0f),
+				 panel.x() + w * (445.0f / 800.0f), panel.y() + h * (466.0f / 472.0f));
 }
 
 static FRect charSheetCancelBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (462.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
-				 panel.x() + w * (584.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+	return FRect(panel.x() + w * (450.0f / 800.0f), panel.y() + h * (442.0f / 472.0f),
+				 panel.x() + w * (575.0f / 800.0f), panel.y() + h * (466.0f / 472.0f));
 }
 
 // ui25: SAVE (0x458b40: genericGui_save at (base + 0x159, 0x1ba) = (645, 442), not in MP or VIEW
 // mode; 0x45b0a0 shows it only for a creator-built character), as wide as DONE
 static FRect charSheetSaveBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (645.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
-				 panel.x() + w * (775.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+	return FRect(panel.x() + w * (645.0f / 800.0f), panel.y() + h * (442.0f / 472.0f),
+				 panel.x() + w * (770.0f / 800.0f), panel.y() + h * (466.0f / 472.0f));
 }
 
 static FRect charSheetSkillPlusRect(const FRect &row) {
-	float sz = min(14.0f, max(11.0f, row.height() - 2.0f));
-	float cy = row.center().y;
-	return FRect(row.ex() - sz - 1.0f, cy - sz * 0.5f, row.ex() - 1.0f, cy + sz * 0.5f);
+	float sx = row.width() / 254.0f;
+	return FRect(row.ex() - 15.0f * sx, row.y(), row.ex() - sx, row.ey());
 }
 
 static FRect charSheetSkillMinusRect(const FRect &row) {
-	float sz = min(14.0f, max(11.0f, row.height() - 2.0f));
-	float cy = row.center().y;
-	float x1 = row.ex() - sz - 3.0f;
-	return FRect(x1 - sz, cy - sz * 0.5f, x1, cy + sz * 0.5f);
+	float sx = row.width() / 254.0f;
+	return FRect(row.ex() - 31.0f * sx, row.y(), row.ex() - 17.0f * sx, row.ey());
 }
 
 static FRect skilldexPanelRect(float2 vp_size) {
@@ -659,8 +662,14 @@ static FRect skilldexPanelRect(float2 vp_size) {
 
 static FRect skilldexCloseBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (18.0f / 200.0f), panel.y() + h * (434.0f / 472.0f),
-				 panel.x() + w * (168.0f / 200.0f), panel.y() + h * (458.0f / 472.0f));
+	return FRect(panel.x() + w * (17.0f / 200.0f), panel.y() + h * (434.0f / 472.0f),
+				 panel.x() + w * (169.0f / 200.0f), panel.y() + h * (458.0f / 472.0f));
+}
+
+static FRect skilldexRowRect(const FRect &panel, int i) {
+	float sx = panel.width() / 200.0f, sy = panel.height() / 472.0f;
+	float y = panel.y() + (87.0f + i * 38.0f) * sy;
+	return FRect(panel.x() + 17.0f * sx, y, panel.x() + 184.0f * sx, y + 32.0f * sy);
 }
 
 static string titleCaseIdentifier(const string &raw) {
@@ -716,25 +725,15 @@ static FRect charSheetSquadSlotRect(const FRect &panel, int idx) {
 	float w = panel.width(), h = panel.height();
 	int col_idx = idx % 2;
 	int row_idx = idx / 2;
-	float sx = panel.x() + w * ((625.0f + col_idx * 78.0f) / 800.0f);
-	float sy = panel.y() + h * ((36.0f + row_idx * 130.0f) / 472.0f);
-	return FRect(sx, sy, sx + w * (76.0f / 800.0f), sy + h * (100.0f / 472.0f));
+	float sx = panel.x() + w * ((626.0f + col_idx * 80.0f) / 800.0f);
+	float sy = panel.y() + h * ((36.0f + row_idx * 131.0f) / 472.0f);
+	return FRect(sx, sy, sx + w * (75.0f / 800.0f), sy + h * (100.0f / 472.0f));
 }
 
-static FRect charSheetSkillRowRect(const FRect &panel, int idx, int count) {
-	float w = panel.width(), h = panel.height();
-	float crt_x = panel.x() + w * (322.0f / 800.0f);
-	float crt_ex = panel.x() + w * (586.0f / 800.0f);
-	float crt_y = panel.y() + h * (64.0f / 472.0f);
-	float crt_ey = panel.y() + h * (246.0f / 472.0f);
-	int half = (max(1, count) + 1) / 2;
-	int col = idx / half;
-	int row = idx % half;
-	float col_w = (crt_ex - crt_x) * 0.5f;
-	float row_h = (crt_ey - crt_y) / float(max(1, half));
-	float rx = crt_x + col * col_w + 2.0f;
-	float ry = crt_y + row * row_h;
-	return FRect(rx, ry, rx + col_w - 4.0f, ry + max(14.0f, row_h - 1.0f));
+static FRect charSheetSkillRowRect(const FRect &panel, int idx) {
+	float sx = panel.width() / 800.0f, sy = panel.height() / 472.0f;
+	float y = panel.y() + (68.0f + idx * 10.0f) * sy;
+	return FRect(panel.x() + 339.0f * sx, y, panel.x() + 593.0f * sx, y + 10.0f * sy);
 }
 
 static FRect hudCrtRect(float2 vp_size) {
@@ -748,11 +747,11 @@ static FRect hudCrtRect(float2 vp_size) {
 static float radarScale(float zoom) { return zoom * 0.128f; }
 
 static FRect hudRadarZoomInRect(const FRect &crt) {
-	return FRect(crt.ex() - 20.0f, crt.y() + 4.0f, crt.ex() - 4.0f, crt.y() + 20.0f);
+	return FRect(crt.ex() - 12, crt.y(), crt.ex(), crt.y() + 12);
 }
 
 static FRect hudRadarZoomOutRect(const FRect &crt) {
-	return FRect(crt.ex() - 20.0f, crt.y() + 22.0f, crt.ex() - 4.0f, crt.y() + 38.0f);
+	return FRect(crt.ex() - 12, crt.ey() - 13, crt.ex(), crt.ey() - 1);
 }
 
 // Retail squad tabs (btn/squad_Up / squad_Dn, 80x30) sit in the recessed slot along the top of
@@ -974,16 +973,25 @@ static FRect pipboyCrtRect(const FRect &panel) {
 				 panel.x() + w * 0.955f, panel.y() + h * 0.905f);
 }
 
-// BRIEFINGS text column inside the Pip-Boy CRT (retail: x 280..680, from y 70 at 800x600)
-static FRect pipboyBriefingTextRect(const FRect &crt) {
-	float sx = crt.width() / 536.0f, sy = crt.height() / 392.0f;
-	return FRect(crt.x() + 44.0f * sx, crt.y() + 27.0f * sy, crt.ex() - 64.0f * sx,
-				 crt.ey() - 6.0f * sy);
+// The briefing page reserves a 409-pixel text column at (280, 71) in the 800x472 frame.
+static FRect pipboyBriefingTextRect(const FRect &panel) {
+	float scale = panel.width() / 800.0f;
+	float2 pos = panel.min() + float2(280, 71) * scale;
+	return FRect(std::round(pos.x), std::round(pos.y), std::round(pos.x + 409.0f * scale),
+				 std::round(pos.y + 308.0f * scale));
 }
 
-static FRect pipboyStartMissionRect(const FRect &crt) {
-	float cx = crt.x() + (crt.width() - 18.0f) * 0.5f;
-	return FRect(cx - 96.0f, crt.ey() - 32.0f, cx + 96.0f, crt.ey() - 4.0f);
+static FRect pipboyBriefingArrowRect(const FRect &text, bool up) {
+	float x = text.ex();
+	float y = up ? text.y() - 1.0f : text.ey() - 10.0f;
+	return FRect(x, y, x + 11.0f, y + 9.0f);
+}
+
+static FRect pipboyStartMissionRect(const FRect &text) {
+	float scale = text.width() / 409.0f;
+	float cx = text.x() + std::round(217.0f * scale);
+	float cy = text.ey() + std::round(46.0f * scale);
+	return FRect(cx - 96.0f, cy - 14.0f, cx + 96.0f, cy + 14.0f);
 }
 
 // Pip-Boy ARCHIVES: replayable movie rows at the bottom of the CRT (retail Archive Title Key)
@@ -2824,16 +2832,12 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
 			FRect panel = skilldexPanelRect(vp_size);
-			float w = panel.width(), h = panel.height();
 			if(!pointInRect(mpos, panel) || pointInRect(mpos, skilldexCloseBtnRect(panel))) {
 				closeHubModal();
 				return;
 			}
 			for(int i = 0; i < 8; i++) {
-				float ry = panel.y() + h * ((84.0f + i * 38.0f) / 472.0f);
-				float rh = h * (30.0f / 472.0f);
-				FRect row(panel.x() + w * 0.08f, ry, panel.ex() - w * 0.08f, ry + rh);
-				if(pointInRect(mpos, row)) {
+				if(pointInRect(mpos, skilldexRowRect(panel, i))) {
 					triggerSkilldex(i);
 					return;
 				}
@@ -3021,7 +3025,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			int count = min(18, (int)rpg->skill_count);
 			for(int i = 0; i < count; i++) {
-				FRect row = charSheetSkillRowRect(panel, i, count);
+				FRect row = charSheetSkillRowRect(panel, i);
 				if(pointInRect(mpos, row)) {
 					bool can_undo = m_charsheet_has_snapshot &&
 									soldier_name == m_charsheet_saved_soldier &&
@@ -4519,12 +4523,15 @@ void Controller::onInput(const InputEvent &event) {
 					}
 				}
 				FRect crt = pipboyCrtRect(panel);
-				FRect scroll_crt = m_pipboy_tab == 0 ? pipboyBriefingTextRect(crt) : crt;
-				if(pointInRect(mpos, crtScrollUpBtnRect(scroll_crt))) {
+				bool briefing = m_pipboy_tab == 0;
+				FRect text = briefing ? pipboyBriefingTextRect(panel) : crt;
+				FRect up = briefing ? pipboyBriefingArrowRect(text, true) : crtScrollUpBtnRect(crt);
+				FRect down = briefing ? pipboyBriefingArrowRect(text, false) : crtScrollDownBtnRect(crt);
+				if(pointInRect(mpos, up)) {
 					m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
 					return;
 				}
-				if(pointInRect(mpos, crtScrollDownBtnRect(scroll_crt))) {
+				if(pointInRect(mpos, down)) {
 					m_dialogue_scroll += 3;
 					return;
 				}
@@ -4539,8 +4546,7 @@ void Controller::onInput(const InputEvent &event) {
 						}
 				}
 				if((m_pipboy_is_premission || !m_dialogue_launch_map.empty()) &&
-				   m_pipboy_tab == 0 &&
-				   pointInRect(mpos, pipboyStartMissionRect(pipboyBriefingTextRect(crt)))) {
+				   briefing && pointInRect(mpos, pipboyStartMissionRect(text))) {
 					if(!m_dialogue_launch_map.empty()) {
 						m_requested_map = m_dialogue_launch_map;
 						m_dialogue_launch_map.clear();
@@ -7147,6 +7153,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 		float k = card.height() / 30.0f;
 		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f * k, card.ex() - 3.0f, card.y() + 19.0f * k);
+		if(sp && !active)
+			name_rect = name_rect + float2(1, 1);
 		res::drawText(font, canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
 				  name);
 		if(alive && hp_frac > 0.0f) {
@@ -7198,7 +7206,7 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 			FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
 							 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
 							 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
-															 FColor();
+															 FColor(0, 0, 0, 0);
 			if(outline.a > 0.0f) {
 				canvas.setMaterial({});
 				canvas.addRect(card.inset(1.0f), outline);
@@ -7226,31 +7234,20 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		float hp_frac = alive ? clamp(float(hp) / float(max_hp), 0.0f, 1.0f) : 0.0f;
 
 		FRect card = squadTabRect(vp_size, i);
-		bool hovered = pointInRect(mpos, card);
 		bool in_subset = alive && std::find(m_selected_pcs.begin(), m_selected_pcs.end(), i) !=
 									  m_selected_pcs.end();
 		bool is_active = (i == sp->activePCIndex());
 		bool selected = is_active || (m_command_all_squad && alive) || in_subset;
 
-		// FreeFT extras on top of the retail tab: outline for squad subsets / ALL / hover,
-		// red tint while a sentry has spotted a target
+		// Flash the tab while its sentry has spotted a target.
 		FColor tint(1.0f, 1.0f, 1.0f, 1.0f);
 		if(alive && squadTabAlertFlash(i))
 			tint = FColor(1.0f, 0.45f, 0.40f, 1.0f);
 		string name = member->character().name();
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		Color name_col = !alive ? tab_dead : is_active ? Color(255, 240, 130) : tab_yellow;
+		Color name_col = !alive ? tab_dead : Color(255, 255, selected ? 150 : 105);
 		drawTab(card, selected, name_col, name, alive, hp_frac, tint);
-		FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
-						 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
-						 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
-														 FColor();
-		if(outline.a > 0.0f) {
-			canvas.setMaterial({});
-			canvas.addRect(card.inset(1.0f), outline);
-		}
-		(void)selected;
 	}
 
 	for(int i = 0; i < count; i++)
@@ -7263,7 +7260,6 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 
 void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) const {
 	const auto *sp = singlePlayerMode();
-	auto &small_font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	int sx0 = clamp(int(std::floor(crt.x())), 0, int(vp_size.x));
 	int sy0 = clamp(int(std::floor(crt.y())), 0, int(vp_size.y));
@@ -7327,9 +7323,11 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		if(fowStateAt(c.x, c.z) == 0)
 			continue;
 		if(desc->flags & Flags::object_tile) {
-			float2 mid = toRadar(c.x, c.z);
-			float radius = clamp((bb.width() + bb.depth()) * scale, 1.0f, 8.0f);
-			canvas.addFilledEllipse(mid, float2(radius, radius * 0.5f), FColor(0, 0.394f, 0), 4);
+			// Project each footprint through the same isometric transform as the walls.
+			float2 corners[] = {toRadar(bb.min().x, bb.min().z), toRadar(bb.min().x, bb.max().z),
+								toRadar(bb.max().x, bb.max().z), toRadar(bb.max().x, bb.min().z)};
+			const IColor green(0, 100, 0);
+			canvas.addQuads(corners, {}, {green, green, green, green});
 			continue;
 		}
 		float2 p0, p1;
@@ -7407,25 +7405,19 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 	}
 
 	float2 half = (vp_size - float2(0, 128)) * (0.5f * scale / m_camera_zoom);
-	canvas.addRect(FRect(crt.center() - half, crt.center() + half), FColor(0, 0, 1));
+	// The retail viewport includes both end pixels of its projected bounds.
+	float2 origin = crt.center() - half;
+	float2 top_left(std::floor(origin.x), std::floor(origin.y));
+	float2 extent(std::round(half.x * 2), std::round(half.y * 2));
+	canvas.addRect(FRect(top_left, top_left + extent + float2(1, 1)), FColor(0, 0, 1));
 
-	// Keep pointer zoom accessible without permanently obscuring the map.
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect zin = hudRadarZoomInRect(crt);
-	FRect zout = hudRadarZoomOutRect(crt);
-	auto drawZoomBtn = [&](const FRect &r, const char *sym) {
-		bool hov = pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hov ? FColor(0.12f, 0.30f, 0.14f, 0.95f) :
-									  FColor(0.03f, 0.10f, 0.04f, 0.90f));
-		canvas.addRect(r, FColor(0.25f, 0.85f, 0.30f, 0.92f));
-		res::drawText(small_font, canvas, r,
-						{Color(80, 255, 95), ColorId::black, HAlign::center, VAlign::center}, sym);
-	};
-	if(pointInRect(mpos, crt)) {
-		drawZoomBtn(zin, "+");
-		drawZoomBtn(zout, "-");
-	}
+	// The gold zoom marks remain visible at opposite corners even off hover.
+	FColor gold(Color(196, 160, 40));
+	float2 plus = hudRadarZoomInRect(crt).center() - float2(0, 2);
+	float2 minus = hudRadarZoomOutRect(crt).center();
+	canvas.addFilledRect(FRect(plus - float2(2, 0), plus + float2(3, 1)), gold);
+	canvas.addFilledRect(FRect(plus - float2(0, 2), plus + float2(1, 3)), gold);
+	canvas.addFilledRect(FRect(minus - float2(3, 0), minus + float2(3, 1)), gold);
 	canvas.setScissorRect(none);
 }
 
@@ -8265,9 +8257,10 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 	};
 
-	auto drawScrollableCrtLines = [&](const FRect &crt, const string &text, bool show_start_link,
-									  bool always_show_arrows) {
-		string wrapped = wrapText(font, text, max(120.0f, crt.width() - 32.0f));
+	auto drawScrollableCrtLines = [&](const FRect &crt, const string &text, bool briefing,
+									  bool show_start_link) {
+		string wrapped = wrapText(font, text, max(120.0f, crt.width() - (briefing ? 0.0f : 32.0f)),
+								  briefing);
 		vector<string> lines;
 		size_t pos = 0;
 		while(pos <= wrapped.size()) {
@@ -8282,37 +8275,63 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 
 		// Retail CRT text (fnt_monitor) advances 11 px a line: the glyph height + 1 (r3_m1)
 		float line_h = float(font.lineHeight()) + 1.0f;
-		float text_area_h = crt.height() - (show_start_link ? 40.0f : 14.0f);
+		float text_area_h = crt.height() - (briefing ? 0.0f : 14.0f);
 		int vis_lines = max(1, (int)std::floor(text_area_h / line_h));
 		int max_scroll = max(0, (int)lines.size() - vis_lines);
 		int scroll = clamp(m_dialogue_scroll, 0, max_scroll);
 
 		canvas.setScissorRect(
 			IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
-		float y = crt.y() + 8.0f;
-		Color phosphor(30, 240, 45);
+		const float x = crt.x() + (briefing ? 0.0f : 10.0f);
+		float y = crt.y() + (briefing ? 0.0f : 8.0f);
+		const Color phosphor = briefing ? Color(60, 248, 0) : Color(30, 240, 45);
+		const auto shadow = briefing && res::retailFonts() ? ColorId::transparent : ColorId::black;
 		for(int i = scroll; i < (int)lines.size() && i < scroll + vis_lines; i++) {
-			res::drawText(font, canvas, float2(crt.x() + 10.0f, y), {phosphor, ColorId::black}, lines[i]);
+			res::drawText(font, canvas, float2(x, y), {phosphor, shadow}, lines[i]);
 			y += line_h;
 		}
 
-		if(show_start_link) {
-			FRect link_rect = pipboyStartMissionRect(crt);
-			bool lhov = pointInRect(mpos, link_rect);
-			const char *link = locale::get("pipboy_startMission", "START MISSION");
-			float2 lsz = float2(font.evalExtents(link).size());
-			float lx = res::retailCentre(link_rect.x(), link_rect.width(), float(res::textAdvance(font, link)));
-			float ly = res::retailCentre(link_rect.y(), link_rect.height(), lsz.y);
-			Color lcol = lhov ? Color(140, 255, 140) : Color(50, 255, 65);
-			res::drawText(font, canvas, float2(lx, ly), {lcol, ColorId::black}, link);
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addSegment(float2(lx, ly + lsz.y + 1.0f), float2(lx + lsz.x, ly + lsz.y + 1.0f),
-							  FColor(0.25f, 1.0f, 0.32f, 0.95f));
-		}
 		canvas.setScissorRect(none);
 
-		// Retail green vertical scrollbar with top/bottom green triangle arrow buttons
-		if(max_scroll > 0 || always_show_arrows) {
+		if(show_start_link) {
+			FRect link_rect = pipboyStartMissionRect(crt);
+			const char *link = locale::get("pipboy_startMission", "START MISSION");
+			int width = res::textAdvance(font, link);
+			IRect ext = font.evalExtents(link);
+			float2 origin = res::retailTextOrigin(link_rect, width, ext, HAlign::center, VAlign::center);
+			Color color = pointInRect(mpos, link_rect) ? Color(140, 255, 140) : phosphor;
+			res::drawText(font, canvas, origin, {color, shadow}, link);
+			float underline_y = origin.y + float(ext.ey());
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(origin.x, underline_y, origin.x + float(width), underline_y + 1.0f),
+								 FColor(color));
+			canvas.setMaterial({});
+		}
+
+		if(max_scroll > 0 && briefing) {
+			FRect up = pipboyBriefingArrowRect(crt, true);
+			FRect down = pipboyBriefingArrowRect(crt, false);
+			auto drawArrow = [&](FRect rect, const char *texture) {
+				if(auto arrow = res::getGuiTexture(texture)) {
+					canvas.setMaterial({arrow, phosphor, SimpleBlendingMode::normal});
+					canvas.addFilledRect(rect);
+				}
+			};
+			drawArrow(up, pointInRect(mpos, up) ? "btn/scrollu_dn" : "btn/scrollu_up");
+			drawArrow(down, pointInRect(mpos, down) ? "btn/scrolld_dn" : "btn/scrolld_up");
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::disabled});
+			FRect track(up.x(), up.ey() + 2.0f, up.ex(), down.y());
+			canvas.addRect(track, FColor(Color(15, 62, 0)));
+			float height = std::round(track.height() * float(vis_lines) / float(lines.size()));
+			height = clamp(height, 3.0f, track.height() - 4.0f);
+			float top = track.y() + 2.0f + std::round((track.height() - height - 4.0f) * float(scroll) /
+													float(max_scroll));
+			FRect thumb(track.x() + 2.0f, top, track.ex() - 2.0f, top + height);
+			canvas.addFilledRect(thumb, FColor(Color(18, 74, 0)));
+			canvas.addFilledRect(FRect(thumb.min() + float2(1), thumb.max() - float2(1)),
+								 FColor(Color(36, 148, 0)));
+			canvas.setMaterial({});
+		} else if(max_scroll > 0) {
 			FRect up_btn = crtScrollUpBtnRect(crt);
 			FRect dn_btn = crtScrollDownBtnRect(crt);
 			FRect track(up_btn.x() + 2.0f, up_btn.ey() + 2.0f, up_btn.ex() - 2.0f,
@@ -8338,8 +8357,6 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		if(auto pip_tex = res::getGuiTexture("back/Pipboy")) {
 			FRect panel = pipboyPanelRect(vp_size);
 
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.50f));
 			canvas.setMaterial({pip_tex, ColorId::white, SimpleBlendingMode::normal});
 			canvas.addFilledRect(panel);
 
@@ -8383,7 +8400,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				while(!full_text.empty() && full_text[0] == '\n')
 					full_text.erase(0, 1);
 				bool show_start = m_pipboy_is_premission || !m_dialogue_launch_map.empty();
-				drawScrollableCrtLines(pipboyBriefingTextRect(crt), full_text, show_start, false);
+				drawScrollableCrtLines(pipboyBriefingTextRect(panel), full_text, true, show_start);
 			} else if(m_pipboy_tab == 1) { // DIALOGUE
 				string body = "PIP-BOY 2000 B.E. - DIALOGUE & RADIO LOG\n\n";
 				bool any = false;
@@ -9346,11 +9363,11 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	}
 	canvas.setMaterial({});
 
-	const auto &tfont = res::getFont("transformers_20");
+	const auto &tfont = res::getFont("bos_large");
 	res::drawText(tfont, canvas,
-			   FRect(panel.x() + w * 0.16f, panel.y() + h * (26.0f / 472.0f),
-					 panel.x() + w * 0.84f, panel.y() + h * (62.0f / 472.0f)),
-			   {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, "SKILLDEX");
+			   FRect(panel.x() + w * 0.16f, panel.y() + h * (28.0f / 472.0f),
+					 panel.x() + w * 0.84f, panel.y() + h * (64.0f / 472.0f)),
+			   {Color(230, 200, 75), ColorId::transparent, HAlign::center, VAlign::center}, "SKILLDEX");
 
 	struct SkilldexRow {
 		const char *label;
@@ -9360,15 +9377,11 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		{"Sneak", 8},	  {"Lockpick", 9}, {"Steal", 10},	{"Traps", 11},
 		{"First Aid", 6}, {"Doctor", 7},   {"Science", 12}, {"Repair", 13},
 	};
-	const auto &font = res::getFont("liberation_16");
 	for(int i = 0; i < 8; i++) {
-		float ry = panel.y() + h * ((86.0f + i * 38.0f) / 472.0f);
-		float rh = h * (28.0f / 472.0f);
-		FRect name_box(panel.x() + w * (20.0f / 200.0f), ry, panel.x() + w * (104.0f / 200.0f),
-					   ry + rh);
-		FRect val_box(panel.x() + w * (112.0f / 200.0f), ry, panel.x() + w * (158.0f / 200.0f),
-					  ry + rh);
-		FRect hit_box(name_box.x(), ry, val_box.ex(), ry + rh);
+		FRect hit_box = skilldexRowRect(panel, i);
+		FRect name_box(hit_box.x(), hit_box.y(), panel.x() + w * (105.0f / 200.0f), hit_box.ey());
+		FRect val_box(panel.x() + w * (112.0f / 200.0f), hit_box.y(),
+					  panel.x() + w * (158.0f / 200.0f), hit_box.ey());
 		bool hovered = pointInRect(mpos, hit_box);
 		bool active = (i == 0 && sneaking) ||
 					  (m_cursor_mode == CursorMode::skill_target &&
@@ -9383,64 +9396,38 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 													FColor(0.18f, 0.32f, 0.14f, 0.45f));
 			canvas.setMaterial({});
 		}
-		Color label_col = (hovered || active) ? Color(255, 232, 110) : Color(210, 175, 44);
-		res::drawText(res::getFont("bos_lite"), canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
+		Color label_col = (hovered || active) ? Color(255, 232, 110) : Color(230, 200, 75);
+		res::drawText(res::getFont("bos_lite"), canvas, name_box, {label_col, ColorId::transparent, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
 					  skill_values[s_rows[i].skill_idx] :
 					  0;
-		res::getFont("bos_spin_large").draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(res::getFont("bos_spin_large"), canvas, val_box,
+				 {ColorId::white, ColorId::transparent, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));
 	}
 	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
 	for(int i = 0; i < 8; i++) {
-			float ry = panel.y() + h * ((86.0f + i * 38.0f) / 472.0f);
-			FRect hit_box(panel.x() + w * (20.0f / 200.0f), ry, panel.x() + w * (158.0f / 200.0f),
-						  ry + h * (28.0f / 472.0f));
-			if(!pointInRect(mpos, hit_box))
-				continue;
-			string templ = locale::helpText("useskill", "Use %s Skill (%d)");
-			string tip;
-			for(size_t c = 0; c < templ.size(); c++) {
-				if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 's')
-					tip += s_rows[i].label, c++;
-				else if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 'd')
-					tip += toString(i + 1), c++;
-				else
-					tip += templ[c];
-			}
-			hud::HudButton::drawTooltipBox(canvas, hit_box, tip, 1.0f, 2.0f, vp_size.x - 2.0f);
-			break;
+		FRect hit_box = skilldexRowRect(panel, i);
+		if(!pointInRect(mpos, hit_box))
+			continue;
+		string templ = locale::helpText("useskill", "Use %s Skill (%d)");
+		string tip;
+		for(size_t c = 0; c < templ.size(); c++) {
+			if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 's')
+				tip += s_rows[i].label, c++;
+			else if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 'd')
+				tip += toString(i + 1), c++;
+			else
+				tip += templ[c];
 		}
-
-	// Clickable retail CLOSE button at bottom of Skilldex
-	{
-		FRect close_btn = skilldexCloseBtnRect(panel);
-		bool chov = pointInRect(mpos, close_btn);
-		if(auto bar = res::getGuiTexture("btn/big/1")) {
-			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(close_btn);
-		} else {
-			canvas.setMaterial({});
-			canvas.addFilledRect(close_btn, chov ? FColor(0.18f, 0.22f, 0.14f, 0.96f) :
-												   FColor(0.10f, 0.12f, 0.08f, 0.94f));
-			canvas.addRect(close_btn, FColor(0.65f, 0.58f, 0.30f, 0.95f));
-		}
-		float led_w = close_btn.width() * (43.0f / 240.0f);
-		if(auto led = res::getGuiTexture(chov ? "btn/big/Dn" : "btn/big/Up")) {
-			float led_h = close_btn.height() * (float(led->size2D().y) / 40.0f);
-			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(
-				FRect(close_btn.x(), close_btn.y(), close_btn.x() + led_w, close_btn.y() + led_h));
-		}
-		canvas.setMaterial({});
-		res::drawText(tfont, canvas,
-				   FRect(close_btn.x() + led_w + 4.0f, close_btn.y(), close_btn.ex(),
-						 close_btn.ey()),
-				   {chov ? Color(255, 235, 95) : Color(255, 200, 0), ColorId::black, HAlign::left,
-					VAlign::center},
-				   "CLOSE");
+		hud::HudButton::drawTooltipBox(canvas, hit_box, tip, 1.0f, 2.0f, vp_size.x - 2.0f);
+		break;
 	}
+
+	FRect close_btn = skilldexCloseBtnRect(panel);
+	retail_ui::drawSmallButton(canvas, close_btn, "CLOSE", pointInRect(mpos, close_btn),
+							   false, "btn/med/4", "btn/med/up", "btn/med/dn");
 }
 
 namespace {
@@ -9568,9 +9555,8 @@ bool Controller::handleMpCharSheetClick(float2 mpos) {
 		m_mp_levelup.push_back(std::move(step));
 		return true;
 	};
-	int count = min(18, SoldierRPG::skill_count);
 	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
-		if(pointInRect(mpos, charSheetSkillPlusRect(charSheetSkillRowRect(panel, i, count))))
+		if(pointInRect(mpos, charSheetSkillPlusRect(charSheetSkillRowRect(panel, i))))
 			return tryStep({0, i, {}});
 	if(pv.perk_points > 0 && m_charsheet_tab == 0) {
 		auto perks = mpEligiblePerks(pv);
@@ -9676,7 +9662,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	}
 	canvas.setMaterial({});
 
-	Color phosphor(40, 240, 55);
+	// Draw the entire sheet in its native coordinate space so the 10 px bitmap skill rows
+	// scale with their hit rectangles on smaller viewports.
+	float scale = w / 800.0f;
+	canvas.pushViewMatrix();
+	canvas.mulViewMatrix(translation(float3(panel.x(), panel.y(), 0.0f)) * scaling(scale));
+	mpos = (mpos - float2(panel.x(), panel.y())) / scale;
+	panel = FRect(0.0f, 0.0f, 800.0f, 472.0f);
+	w = panel.width();
+	h = panel.height();
+
+	Color phosphor(60, 248, 0);
 	Color gold(255, 210, 60);
 	Color ink(32, 24, 14);
 
@@ -9694,9 +9690,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	};
 
 	// Retail sheet labels (16_mission1_charsheet) are yellow stencil type on the plates
-	auto &stencil = res::getFont("transformers_20");
 	auto &stencil_big = res::getFont("transformers_30");
-	Color plate_yellow(225, 190, 70);
+	Color plate_yellow(230, 200, 75);
 
 	// Top header plates as retail prints them (16_mission1_charsheet): NAME | AGE nn SEX | RACE
 	string name = dmc ? mp_name : preview ? m_recruit_view : m_pc ? m_pc->character().name() : string("Rex");
@@ -9743,21 +9738,29 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				female = ras.female != 0;
 				break;
 			}
-	auto plate = [&](float x0, float x1) {
-		return FRect(panel.x() + w * (x0 / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					 panel.x() + w * (x1 / 800.0f), panel.y() + h * (28.0f / 472.0f));
-	};
-	res::drawText(stencil_big, canvas, plate(12.0f, 130.0f),
-					 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(name));
-	res::drawText(stencil, canvas, plate(140.0f, 186.0f),
-				 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "AGE");
-	res::drawText(stencil, canvas, plate(190.0f, 232.0f),
-				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, stdFormat("%d", age));
-	res::drawText(stencil, canvas, plate(232.0f, 294.0f),
-				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
-				 female ? "FEMALE" : "MALE");
-	res::drawText(stencil, canvas, plate(300.0f, 495.0f),
-				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(race_str));
+	retail_ui::drawGui(canvas, "btn/CName_Up", FRect(0, 0, 135, 33));
+	retail_ui::drawGui(canvas, "btn/CAge_Up", FRect(135, 0, 215, 33));
+	retail_ui::drawGui(canvas, "btn/CSex_Up", FRect(215, 0, 296, 33));
+	retail_ui::drawGui(canvas, "btn/CRace_Up", FRect(296, 0, 509, 33));
+	auto plate = [](float x0, float x1) { return FRect(x0, 4, x1, 28); };
+	for(const auto &prefab : retailPrefabs()) {
+		if(rpg->portrait_icon == prefab.key && !rpg->creator_built) {
+			age = prefab.age;
+			female = prefab.female;
+			break;
+		}
+	}
+	res::drawText(stencil_big, canvas, plate(2.0f, 133.0f),
+				  {plate_yellow, ColorId::transparent, HAlign::center, VAlign::center}, upper(name));
+	res::drawText(stencil_big, canvas, plate(141.0f, 186.0f),
+				  {plate_yellow, ColorId::transparent, HAlign::left, VAlign::center}, "AGE");
+	res::drawText(stencil_big, canvas, plate(189.0f, 214.0f),
+				  {plate_yellow, ColorId::transparent, HAlign::left, VAlign::center}, stdFormat("%d", age));
+	res::drawText(stencil_big, canvas, plate(216.0f, 296.0f),
+				  {plate_yellow, ColorId::transparent, HAlign::center, VAlign::center},
+				  female ? "FEMALE" : "MALE");
+	res::drawText(stencil_big, canvas, plate(300.0f, 505.0f),
+				  {plate_yellow, ColorId::transparent, HAlign::center, VAlign::center}, upper(race_str));
 
 	string hover_desc;
 
@@ -9777,39 +9780,39 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	};
 	auto specialRatingWord = [](int val) { return game::retailStatRatingWord(val); };
 	for(int i = 0; i < 7; i++) {
-		float sy = panel.y() + h * ((40.0f + i * 31.0f) / 472.0f);
+		float sy = panel.y() + h * ((41.0f + i * 32.0f) / 472.0f);
 		float sh = h * (22.0f / 472.0f);
 		FRect drum(panel.x() + w * (38.0f / 800.0f), sy, panel.x() + w * (70.0f / 800.0f), sy + sh);
-		FRect lbl(panel.x() + w * (76.0f / 800.0f), sy, panel.x() + w * (148.0f / 800.0f), sy + sh);
+		FRect lbl(panel.x() + w * (78.0f / 800.0f), sy, panel.x() + w * (148.0f / 800.0f), sy + sh);
 		FRect hit(drum.x(), sy, lbl.ex(), sy + sh);
 		bool hov = pointInRect(mpos, hit);
 		if(hov)
 			hover_desc = s_special_descs[i];
 		static const char *s_special_abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
 		res::drawText(stencil_big, canvas,
-						 FRect(panel.x() + w * (6.0f / 800.0f), sy - 3.0f,
-							   panel.x() + w * (36.0f / 800.0f), sy + sh),
+						 FRect(panel.x() + w * (7.0f / 800.0f), sy - 6.0f,
+							   panel.x() + w * (37.0f / 800.0f), sy + sh - 3.0f),
 						 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
 						 s_special_abbr[i]);
 		res::getFont("bos_spin_large")
 			.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", specials[i].second));
 		res::drawText(font, canvas, lbl,
-				  {hov ? Color(255, 245, 130) : phosphor, ColorId::black, HAlign::center,
+				  {hov ? Color(255, 245, 130) : phosphor, ColorId::transparent, HAlign::left,
 				   VAlign::center},
 				  specialRatingWord(specials[i].second));
 	}
 
 	// Level / XP box below SPECIAL
-	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
-				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (324.0f / 472.0f));
+	float sx = w / 800.0f, sy = h / 472.0f;
+	auto pos = [&](float x, float y) { return float2(panel.x() + x * sx, panel.y() + y * sy); };
 	int next_lv_xp = game::retail::xpForLevel(min(rpg->level + 1, game::retail::max_level));
-	res::drawText(font, canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 0.0f), {phosphor, ColorId::black},
-			  stdFormat("Level: %d", rpg->level));
-	res::drawText(font, canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 14.0f), {phosphor, ColorId::black},
-			  stdFormat("XP: %d", rpg->xp));
-	res::drawText(font, canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 28.0f), {phosphor, ColorId::black},
-			  stdFormat("Next Lv: %d", next_lv_xp));
+	res::drawText(font, canvas, pos(22, 275), {phosphor, ColorId::transparent},
+				  stdFormat("Level: %d", rpg->level));
+	res::drawText(font, canvas, pos(22, 286), {phosphor, ColorId::transparent},
+				  stdFormat("Experience: %d", rpg->xp));
+	res::drawText(font, canvas, pos(22, 297), {phosphor, ColorId::transparent},
+				  stdFormat("Next Level: %d", next_lv_xp));
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
 	const Actor *pc_actor =
@@ -9839,71 +9842,53 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int heal_rate = rd.heal_rate;
 	int poison_res = rd.poison_resist;
 	int rad_res = rd.rad_resist;
-	// (Sequence is not shown, see below)
-	float cw = pc_actor && sp ? sp->carryWeight(pc_actor) : pc_actor ? pc_actor->inventory().weight() : 0.0f;
 	float max_cw = sp ? sp->maxCarryWeight(*rpg) : float(rd.carry_weight);
-
-	float cx = panel.x() + w * (162.0f / 800.0f);
-	float cex = panel.x() + w * (304.0f / 800.0f);
-	float cy = panel.y() + h * (40.0f / 472.0f);
-	res::drawText(font, canvas, float2(cx, cy), {phosphor, ColorId::black},
-			  stdFormat("HP: %d/%d", cur_hp, max_hp));
-	res::drawText(font, canvas, float2(cx, cy + 17.0f), {phosphor, ColorId::black},
-			  stdFormat("Poison: %d  Rad: %d", int(rpg->poison), int(rpg->radiation)));
-	res::drawText(font, canvas, float2(cx, cy + 34.0f), {phosphor, ColorId::black},
-			  stdFormat("Karma: %d", sp ? sp->soldierReputation(*rpg) : 0));
+	res::drawText(font, canvas, pos(170, 47), {phosphor, ColorId::transparent},
+				  stdFormat("Hit Points %d/%d", cur_hp, max_hp));
 
 	struct DerivedRow {
-		string text;
+		const char *label;
+		string value;
 		const char *desc;
 	};
-	vector<DerivedRow> derived_rows = {
-		{stdFormat("Armor Class: %d", ac),
-		 "ARMOR CLASS: Reduces the chance for enemies to hit this soldier."},
-		{stdFormat("Action Pts: %d", int(rpg->max_ap)),
-		 "ACTION POINTS: Points available each turn for movement, attacks, and skills."},
-		{stdFormat("Carry Wt: %.0f/%.0f", cw, max_cw),
-		 "CARRY WEIGHT: Maximum equipment weight before becoming encumbered."},
-		{stdFormat("Melee Dmg: %d", melee_dmg),
-		 "MELEE DAMAGE: Bonus damage dealt with unarmed and melee weapons."},
-		{stdFormat("Damage Res: %d%%", dmg_res),
-		 "DAMAGE RESISTANCE: Percentage of incoming physical damage absorbed by armor."},
-		{stdFormat("Poison Res: %d%%", poison_res),
-		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END + race)."},
-		{stdFormat("Rad Res: %d%%", rad_res),
-		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END + race)."},
-		// No Sequence row: retail does not show Sequence, Fallover or Camouflage on the
-		// character sheet (retail_lab FINDINGS §17)
-		{stdFormat("Heal Rate: %d", heal_rate),
-		 "HEAL RATE: Passive HP recovered while resting or traveling overland."},
-		{stdFormat("Crit Chance: %d%%", rd.crit_chance),
-		 "CRITICAL CHANCE: Base percentage chance to score a critical hit."},
+	const DerivedRow derived_rows[] = {
+		{"Armor Class", toString(ac), "Reduces the chance for enemies to hit this soldier."},
+		{"Melee Dmg.", toString(melee_dmg), "Bonus damage dealt with unarmed and melee weapons."},
+		{"Bonus Dmg.", stdFormat("%d%%", rd.bonus_damage), "Percentage bonus applied to damage."},
+		{"Damage Res.", stdFormat("%d%%", dmg_res), "Percentage of damage absorbed by armor."},
+		{"Poison Res.", stdFormat("%d%%", poison_res), "Reduces incoming poison accumulation."},
+		{"Rad. Res.", stdFormat("%d%%", rad_res), "Reduces radiation exposure."},
+		{"Action Pts.", toString(int(rpg->max_ap)), "Points available for movement, attacks, and skills."},
+		{"Carry Wt.", stdFormat("%.0f", max_cw), "Maximum equipment weight before becoming encumbered."},
+		{"Heal Rate", toString(heal_rate), "HP recovered while resting or traveling overland."},
+		{"Crit. Chance", toString(rd.crit_chance), "Base chance to score a critical hit."},
+		{"Skill rate", toString(rd.skill_rate), "Skill points earned per level."},
+		{"Perk rate", toString(rd.perk_rate), "Levels between perks."},
 	};
-
-	for(int i = 0; i < (int)derived_rows.size(); i++) {
-		float ry = (i < 2) ? (panel.y() + h * ((112.0f + float(i) * 19.0f) / 472.0f)) :
-							 (panel.y() + h * ((168.0f + float(i - 2) * 17.5f) / 472.0f));
-		float rh = (i < 2) ? (h * (19.0f / 472.0f)) : (h * (17.5f / 472.0f));
-		FRect rbox(cx, ry, cex, ry + rh);
-		bool hov = pointInRect(mpos, rbox);
+	for(int i = 0; i < (int)std::size(derived_rows); i++) {
+		float y = 174.0f + i * 11.0f;
+		const auto &row = derived_rows[i];
+		bool hov = pointInRect(mpos, FRect(pos(170, y), pos(289, y + 11)));
 		if(hov)
-			hover_desc = derived_rows[i].desc;
-		res::drawText(font, canvas, float2(cx, ry), {hov ? gold : phosphor, ColorId::black},
-				  derived_rows[i].text);
+			hover_desc = row.desc;
+		Color value_color = i == 0 || i == 3 ? Color(110, 160, 255) : phosphor;
+		res::drawText(font, canvas, pos(170, y), {hov ? gold : phosphor, ColorId::transparent},
+					  row.label);
+		res::drawText(font, canvas, pos(257, y), {hov ? gold : value_color, ColorId::transparent},
+					  row.value);
 	}
 
+	// The currently selected metal tab strip overlays the CharReview background.
+	static const char *s_tab_art[] = {"btn/statustab1", "btn/statustab2", "btn/statustab3"};
+	retail_ui::drawGui(canvas, s_tab_art[clamp(m_charsheet_tab, 0, 2)], FRect(2, 318, 294, 354));
 	// Clickable metal tabs above bottom-left bay: PERKS | STATUS | KILLS
 	static const char *s_tab_labels[3] = {"PERKS", "STATUS", "KILLS"};
 	for(int t = 0; t < 3; t++) {
 		FRect tr = charSheetTabRect(panel, t);
-		bool active = (t == m_charsheet_tab);
 		bool hov = pointInRect(mpos, tr);
-		// The tab plates are part of CharReview; retail only prints the stencil label
-		res::drawText(stencil_big, canvas, tr,
-						 {active ? Color(255, 215, 70) :
-								   (hov ? Color(240, 210, 110) : Color(170, 140, 60)),
-						  ColorId::black, HAlign::center, VAlign::center},
-						 s_tab_labels[t]);
+		res::drawText(stencil_big, canvas, tr + float2(t == 2 ? 1.0f : -1.0f, 1.0f),
+					  {hov ? gold : plate_yellow, ColorId::transparent, HAlign::center, VAlign::center},
+					  s_tab_labels[t]);
 	}
 
 	// Bottom-left black bay: Perks / Status / Kills tab content
@@ -9934,10 +9919,6 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 						  "* " + perk);
 				py += 18.0f;
 			}
-			if(rpg->perks.empty()) {
-				res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
-						  "No Perks acquired.");
-			}
 		}
 	} else if(m_charsheet_tab == 1) {
 		// STATUS tab: Poison, Radiation, Crippled limbs, Karma, and acquired Traits
@@ -9961,6 +9942,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
 				  stdFormat("Karma: %d (%s)", soldier_rep, rep_title));
 		py += 18.0f;
+		if(pc_actor) {
+			float weight = sp ? sp->carryWeight(pc_actor) : pc_actor->inventory().weight();
+			res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+						  stdFormat("Carry Wt: %.0f/%.0f", weight, max_cw));
+			py += 17.0f;
+		}
 		if(rpg->traits.empty()) {
 			res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 					  "Traits: None");
@@ -10006,15 +9993,15 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("%02d", rpg->skill_points));
 	res::drawText(stencil_big, canvas,
-					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y() - 4.0f,
+					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y(),
 						   panel.x() + w * (400.0f / 800.0f), sp_drum.ey() + 2.0f),
 					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "SKILLS");
 	res::drawText(stencil_big, canvas,
-					 FRect(panel.x() + w * (528.0f / 800.0f), sp_drum.y() - 4.0f,
+					 FRect(panel.x() + w * (528.0f / 800.0f), sp_drum.y(),
 						   panel.x() + w * (580.0f / 800.0f), sp_drum.ey() + 2.0f),
 					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "PTS.");
 
-	// Upper-right CRT: All 18 Skills in 2 clean columns (9 per column)
+	// Upper-right CRT: skills in retail order
 	static const char *s_skill_descs[18] = {
 		"SMALL GUNS: Pistols, SMGs, rifles, and shotguns.",
 		"BIG GUNS: Miniguns, rocket launchers, flamethrowers, and heavy machine guns.",
@@ -10037,7 +10024,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	};
 	int count = min(18, (int)rpg->skill_count);
 	for(int i = 0; i < count; i++) {
-		FRect row = charSheetSkillRowRect(panel, i, count);
+		FRect row = charSheetSkillRowRect(panel, i);
 		bool hovered = pointInRect(mpos, row);
 		// MP sheets raise all 18 skills, at skillPointCost (0x60fbc3)
 		bool can_spend = dmc ? !preview && i < CustomSoldierDef::kNumSkills &&
@@ -10045,25 +10032,13 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 							 : rpg->skill_points > 0;
 		bool can_undo = !dmc && m_charsheet_has_snapshot && name == m_charsheet_saved_soldier &&
 						rpg->skills[i] > m_charsheet_saved_skills[i];
-		Color col = hovered ? gold : phosphor;
+		bool tagged = std::find(rpg->tag_skills.begin(), rpg->tag_skills.end(), i) !=
+					  rpg->tag_skills.end();
+		Color col = hovered ? gold : tagged ? Color(196, 196, 196) : phosphor;
 		string full_name = string(rpg->skillName(i));
-		string sname = full_name;
 		string val = stdFormat("%d%%", rpg->skills[i]);
 		FRect plus_r = charSheetSkillPlusRect(row);
 		FRect minus_r = charSheetSkillMinusRect(row);
-		float btn_reserve = (can_spend || can_undo) ? (can_undo ? 34.0f : 17.0f) : 0.0f;
-		float val_w = float(font.evalExtents(val).width()) + 4.0f;
-		float max_name_w = max(32.0f, row.width() - val_w - btn_reserve - 4.0f);
-		if(float(font.evalExtents(sname).width()) > max_name_w) {
-			if(sname == "Energy Weapons")
-				sname = "Energy Wpn";
-			else if(sname == "Melee Weapons")
-				sname = "Melee Wpn";
-			else if(sname == "Outdoorsman")
-				sname = "Outdoors";
-			while(sname.size() > 3 && float(font.evalExtents(sname).width()) > max_name_w)
-				sname.pop_back();
-		}
 		if(hovered) {
 			hover_desc = stdFormat("%s (%d%%)\n%s", full_name.c_str(), rpg->skills[i],
 								   (i < 18) ? s_skill_descs[i] : "");
@@ -10072,35 +10047,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			if(can_undo)
 				hover_desc += " Click [-] to undo.";
 		}
-		res::drawText(font, canvas, float2(row.x() + 2.0f, row.y()), {col, ColorId::black}, sname);
-		FRect val_rect(row.x(), row.y(), row.ex() - btn_reserve, row.ey());
-		res::drawText(font, canvas, val_rect, {col, ColorId::black, HAlign::right, VAlign::top}, val);
+		res::drawText(font, canvas, float2(row.x() + 1.0f, row.y()), {col, ColorId::transparent}, full_name);
+		FRect val_rect(row.x(), row.y(), panel.x() + 563.0f * sx, row.ey());
+		res::drawText(font, canvas, val_rect, {col, ColorId::transparent, HAlign::right, VAlign::top}, val);
 
-		if(can_undo) {
-			bool mhov = pointInRect(mpos, minus_r);
-			canvas.setMaterial({});
-			canvas.addFilledRect(minus_r, mhov ? FColor(0.32f, 0.14f, 0.10f, 0.96f) :
-												 FColor(0.14f, 0.08f, 0.06f, 0.90f));
-			canvas.addRect(minus_r, mhov ? FColor(1.0f, 0.78f, 0.30f, 0.98f) :
-										   FColor(0.88f, 0.42f, 0.30f, 0.92f));
-			res::drawText(font, canvas, minus_r,
-					  {mhov ? gold : Color(255, 165, 110), ColorId::black, HAlign::center,
-					   VAlign::center},
-					  "-");
-		}
-		if(can_spend) {
-			bool phov = pointInRect(mpos, plus_r);
-			canvas.setMaterial({});
-			canvas.addFilledRect(plus_r, phov ? FColor(0.18f, 0.38f, 0.16f, 0.96f) :
-												FColor(0.06f, 0.18f, 0.07f, 0.90f));
-			canvas.addRect(plus_r, phov ? FColor(1.0f, 0.88f, 0.30f, 0.98f) :
-										  FColor(0.32f, 0.95f, 0.40f, 0.92f));
-			res::drawText(font, canvas, plus_r,
-					  {phov ? gold : phosphor, ColorId::black, HAlign::center, VAlign::center},
-					  "+");
-		}
+		if(can_undo && !retail_ui::drawGui(canvas,
+				pointInRect(mpos, minus_r) ? "btn/sminus_dn" : "btn/sminus_up", minus_r))
+			res::drawText(font, canvas, minus_r, {gold, ColorId::black, HAlign::center}, "-");
+		if(can_spend && !retail_ui::drawGui(canvas,
+				pointInRect(mpos, plus_r) ? "btn/splus_dn" : "btn/splus_up", plus_r))
+			res::drawText(font, canvas, plus_r, {phosphor, ColorId::black, HAlign::center}, "+");
 	}
-
 	// Bottom-right parchment note: Dynamic hover descriptions or retail soldier bio
 	FRect note(panel.x() + w * (318.0f / 800.0f), panel.y() + h * (272.0f / 472.0f),
 			   panel.x() + w * (584.0f / 800.0f), panel.y() + h * (428.0f / 472.0f));
@@ -10114,50 +10071,38 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 							 name.c_str(), rpg->skill_points);
 	} else if(dmc) {
 		note_txt = retail_markup::strip(mp_bio); // the recruit's characters.txt bio (r5_mpA2_view)
-	} else if(toLowerCopy(name) == "rex") {
-		note_txt =
-			"Rex - Brotherhood of Steel Initiate. Seasoned wasteland recruit trained in small "
-			"arms, stealth, and tactical squad combat.";
 	} else {
-		note_txt = stdFormat(
-			"%s - Brotherhood of Steel %s. Field-ready squad operative deployed across the "
-			"Midwest Wasteland.",
-			name.c_str(), rank_str.c_str());
+		note_txt = retail_markup::strip(locale::get(("desc_" + rpg->portrait_icon).c_str(), ""));
+		if(note_txt.empty())
+			note_txt = stdFormat("%s - Brotherhood of Steel %s.", name.c_str(), rank_str.c_str());
 	}
-	res::drawText(font, canvas, float2(note.x(), note.y()), {ink, ColorId::transparent},
-			  wrapText(font, note_txt, note.width()));
+	const bool show_bio_heading = hover_desc.empty() && m_modal_status.empty() && rpg->skill_points == 0;
+	if(show_bio_heading) {
+		res::drawText(res::getFont("bos_tallthin"), canvas, pos(315, 269), {ink, ColorId::transparent},
+					  name);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(pos(315, 297), pos(590, 298)), FColor(0.20f, 0.16f, 0.10f));
+		canvas.setMaterial({});
+	}
+	string wrapped_note = wrapText(font, note_txt, (show_bio_heading ? 227.0f : note.width()) * sx);
+	float2 note_pos = show_bio_heading ? pos(315, 309) : float2(note.x(), note.y());
+	for(const auto &line : splitLines(wrapped_note)) {
+		res::drawText(font, canvas, note_pos, {ink, ColorId::transparent}, line);
+		note_pos.y += 11.0f;
+		if(note_pos.y > note.ey() - 10.0f)
+			break;
+	}
 
 	// Clickable retail CANCEL and DONE buttons at bottom-right
-	auto drawCharSheetBtn = [&](const FRect &btn_rect, const char *label) {
-		bool bhov = pointInRect(mpos, btn_rect);
-		if(auto bar = res::getGuiTexture("btn/big/1")) {
-			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(btn_rect);
-		} else {
-			canvas.setMaterial({});
-			canvas.addFilledRect(btn_rect, FColor(0.10f, 0.12f, 0.08f, 0.94f));
-			canvas.addRect(btn_rect, FColor(0.65f, 0.58f, 0.30f, 0.95f));
-		}
-		float led_w = btn_rect.width() * (43.0f / 240.0f);
-		if(auto led = res::getGuiTexture(bhov ? "btn/big/Dn" : "btn/big/Up")) {
-			float led_h = btn_rect.height() * (float(led->size2D().y) / 40.0f);
-			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(
-				FRect(btn_rect.x(), btn_rect.y(), btn_rect.x() + led_w, btn_rect.y() + led_h));
-		}
-		canvas.setMaterial({});
-		const auto &bf = res::getFont("transformers_20");
-		res::drawText(bf, canvas,
-				FRect(btn_rect.x() + led_w + 4.0f, btn_rect.y(), btn_rect.ex(), btn_rect.ey()),
-				{bhov ? Color(255, 235, 95) : Color(255, 200, 0), ColorId::black, HAlign::left,
-				 VAlign::center},
-				label);
+	auto drawCharSheetBtn = [&](const FRect &rect, const string &label, const char *art) {
+		retail_ui::drawSmallButton(canvas, rect, label, pointInRect(mpos, rect), false, art);
 	};
 	if(!preview)
-		drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL");
-	drawCharSheetBtn(charSheetDoneBtnRect(panel), "DONE");
-	if(sp && !preview && rpg->creator_built) // ui25: 0x45b0a0
-		drawCharSheetBtn(charSheetSaveBtnRect(panel), toUpper(locale::get("genericGui_save", "SAVE")).c_str());
+		drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL", "btn/small/4");
+	drawCharSheetBtn(charSheetDoneBtnRect(panel), "DONE", "btn/small/2");
+	if(sp && !preview && rpg->creator_built)
+		drawCharSheetBtn(charSheetSaveBtnRect(panel), toUpper(locale::get("genericGui_save", "SAVE")),
+						 "btn/small/0");
 
 	// Recruit preview: the recruit's portrait with its points under it ("245 Pts.",
 	// r4_recruit3) in place of the squad column
@@ -10175,6 +10120,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		res::drawText(font, canvas, sbox, {phosphor, ColorId::black, HAlign::center, VAlign::bottom},
 				  stdFormat("%d %s", sp ? sp->recruitPreviewPoints(m_recruit_view) : mp_preview_points,
 							locale::get("name_points", "Pts.")));
+		canvas.popViewMatrix();
 		return;
 	}
 
@@ -10194,18 +10140,16 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		if(!icon)
 			icon = Character::emptyIcon();
 		if(icon) {
-			Color tint = active || hov ? Color(102, 255, 58) : Color(118, 169, 102);
-			canvas.setMaterial({icon, tint, SimpleBlendingMode::normal});
-			canvas.addFilledRect(img_area);
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			for(float y = img_area.y(); y < img_area.ey(); y += 2)
-				canvas.addFilledRect(FRect(img_area.x(), y, img_area.ex(), y + 1),
-									 FColor(0.1f, 0.06f, 0.02f, 0.45f));
+			Color tint = active || hov ? Color(108, 249, 63) : Color(110, 157, 95);
+			// The CRT scanline pattern continues across the gaps between squad rows.
+			hud::drawInterlacedPortrait(canvas, icon, img_area, FRect(0, 0, 1, 1),
+										FColor(tint), int(img_area.y()) % 2 == 0, 0.4f);
 			if(active || hov)
-				canvas.addRect(sbox, FColor(0.38f, 0.91f, 0.08f));
+				canvas.addRect(sbox, FColor(phosphor));
 			canvas.setMaterial({});
 		}
 	}
+	canvas.popViewMatrix();
 }
 
 void Controller::drawCharCreateModal(Canvas2D &canvas) const {

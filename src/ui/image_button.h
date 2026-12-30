@@ -13,6 +13,8 @@ struct ImageButtonProto {
 	IRect rect, text_rect;
 	PVImageView back, up, down;
 	const Font *font = nullptr;
+	ColorId text_shadow = ColorId::black;
+	bool blend_background = false;
 	string sound_name;
 };
 
