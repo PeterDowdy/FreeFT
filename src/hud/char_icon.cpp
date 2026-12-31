@@ -10,6 +10,7 @@
 #include "gfx/drawing.h"
 #include "res_manager.h"
 
+#include <cmath>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 
@@ -31,16 +32,28 @@ static void drawScanlines(Canvas2D &out, FRect rect, FColor tint) {
 
 void drawInterlacedPortrait(Canvas2D &out, PVImageView icon, FRect rect, FRect uv, FColor tint,
 							bool first_row_dark, float scanline_opacity) {
-	// Alternate translucent rows to let the CRT surface show through the portrait.
-	int height = int(rect.height());
+	// The tactical CRT samples a single source row per scanline. Average two
+	// horizontal samples across the footprint of each reduced portrait pixel.
+	const int height = int(rect.height());
+	const bool reduced = icon && icon->size2D() == int2(75, 100) && rect.width() < 75;
+	const float offset = reduced ? uv.width() * (5.0f / 16.0f) / rect.width() : 0.0f;
 	for(int parity = 0; parity < 2; ++parity) {
-		float opacity = (parity == 0) == first_row_dark ? scanline_opacity : 1.0f;
-		out.setMaterial({icon, IColor(mulAlpha(tint, opacity)), SimpleBlendingMode::normal});
-		for(int y = parity; y < height; y += 2) {
-			FRect row(rect.x(), rect.y() + y, rect.ex(), rect.y() + y + 1);
-			FRect tex_row(uv.x(), uv.y() + uv.height() * y / height, uv.ex(),
-						  uv.y() + uv.height() * (y + 1) / height);
-			out.addFilledRect(row, tex_row);
+		float alpha = tint.a * ((parity == 0) == first_row_dark ? scanline_opacity : 1.0f);
+		for(int pass = 0; pass < (reduced ? 2 : 1); ++pass) {
+			// For the opaque retail art, two source-over draws with these
+			// weights leave (1-alpha) of the CRT and alpha/2 of each sample.
+			FColor color = tint;
+			color.a = !reduced ? alpha : pass ? alpha * 0.5f : alpha / (2.0f - alpha);
+			out.setMaterial({icon, IColor(color), SimpleBlendingMode::normal});
+			float dx = pass ? offset : -offset;
+			for(int y = parity; y < height; y += 2) {
+				FRect row(rect.x(), rect.y() + y, rect.ex(), rect.y() + y + 1);
+				float v = uv.y() + uv.height() * (y + 0.5f) / height;
+				if(reduced)
+					v = (std::floor(v * 100.0f + 0.0001f) + 0.5f) / 100.0f;
+				float half = uv.height() * 0.5f / height;
+				out.addFilledRect(row, FRect(uv.x() + dx, v - half, uv.ex() + dx, v + half));
+			}
 		}
 	}
 	out.setMaterial({});
