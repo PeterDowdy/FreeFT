@@ -152,7 +152,10 @@ void HudItemButton::onDraw(Canvas2D &out) const {
 			float fit = min(1.0f, min(rect.width() / max(size.x, 1.0f),
 									rect.height() / max(size.y, 1.0f)));
 			size *= fit;
-			float2 pos = fit == 1.0f ? art_origin + float2(frame.min()) : rect.center() - size * 0.5f;
+			// Retail centres each cropped guismall frame on the row's vertical
+			// anchor before adding its authored offset. Counts stay on the row.
+			float2 anchor = art_origin + float2(0, 11 - frame.height() / 2);
+			float2 pos = fit == 1.0f ? anchor + float2(frame.min()) : rect.center() - size * 0.5f;
 			pos = float2(int2(pos));
 			out.setMaterial({texture, IColor(FColor(1.0f, 1.0f, 1.0f, alpha())),
 							 SimpleBlendingMode::normal});
@@ -943,7 +946,9 @@ void HudInventory::onDraw(Canvas2D &out) const {
 							float scale = min(max_w / max(1.0f, sz.x), max_h / max(1.0f, sz.y));
 							sz *= scale;
 						}
-						float2 pos = (float2)(int2)(slot_rect.center() - sz * 0.5f);
+						// The lequip recess is offset one pixel from the drop target.
+						float2 center = slot_rect.center() + float2(-1, 1);
+						float2 pos = float2(int2(center - sz * 0.5f));
 						out.setMaterial({texture, (IColor)mulAlpha(ColorId::white, a),
 										 SimpleBlendingMode::normal});
 						out.addFilledRect(FRect(pos, pos + sz), uv_rect);
