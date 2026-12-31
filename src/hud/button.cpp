@@ -147,7 +147,8 @@ void HudButton::onDraw(Canvas2D &out) const {
 										   Color(255, 200, 0, (u8)(alpha() * 255));
 				if(!m_is_greyed && m_retail_label_color)
 					gold = Color(*m_retail_label_color, u8(alpha() * 255));
-				res::drawText(bf, out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
+				Color shadow = small_plate && res::retailFonts() ? ColorId::transparent : textShadowColor();
+				res::drawText(bf, out, text_rect, {gold, shadow, HAlign::left, VAlign::center},
 						m_label);
 			} else {
 				Color label_col =
@@ -238,7 +239,8 @@ void HudButton::onDraw(Canvas2D &out) const {
 										   Color(255, 200, 0, (u8)(alpha() * 255));
 				if(!m_is_greyed && m_retail_label_color)
 					gold = Color(*m_retail_label_color, u8(alpha() * 255));
-				res::drawText(bf, out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
+				Color shadow = small_plate && res::retailFonts() ? ColorId::transparent : textShadowColor();
+				res::drawText(bf, out, text_rect, {gold, shadow, HAlign::left, VAlign::center},
 						m_label);
 			} else {
 				Color label_col =
