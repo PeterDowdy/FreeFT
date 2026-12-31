@@ -7093,12 +7093,17 @@ bool Controller::handleMinimapClick(float2 pos) {
 	if(!pointInRect(pos, crt))
 		return false;
 
+	// The campaign radar enlarges the viewport by 3:2 per click. It has
+	// one step below the initial scale and seven steps above it.
+	float step = sp ? 1.5f : 1.25f;
+	float min_zoom = sp ? 2.0f / 3.0f : 0.5f;
+	float max_zoom = sp ? 2187.0f / 128.0f : 3.0f; // (3/2)^7
 	if(pointInRect(pos, hudRadarZoomInRect(crt))) {
-		m_radar_zoom = clamp(m_radar_zoom * 1.25f, 0.5f, 3.0f);
+		m_radar_zoom = clamp(m_radar_zoom * step, min_zoom, max_zoom);
 		return true;
 	}
 	if(pointInRect(pos, hudRadarZoomOutRect(crt))) {
-		m_radar_zoom = clamp(m_radar_zoom / 1.25f, 0.5f, 3.0f);
+		m_radar_zoom = clamp(m_radar_zoom / step, min_zoom, max_zoom);
 		return true;
 	}
 
@@ -7301,16 +7306,8 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		return crt.center() + (worldToScreen(float3(wx, elevation, wz)) - view_center) * scale;
 	};
 
-	auto fowStateAt = [&](float wx, float wz) -> uint8_t {
-		if(!m_fow_enabled || m_fow_grid.empty() || m_fow_w <= 0 || m_fow_h <= 0)
-			return 2;
-		int cx = clamp(int(std::floor(wx / s_fow_cell_size)), 0, m_fow_w - 1);
-		int cz = clamp(int(std::floor(wz / s_fow_cell_size)), 0, m_fow_h - 1);
-		return m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
-	};
-
-	// Draw explored scenery on black. SP clips in radar space, where the CRT can
-	// display known scenery beyond the old world-space radius at its corners.
+	// The tactical map shows terrain at the camera position, even when
+	// the camera pans away from the squad. Unit contacts use squad sight.
 	auto onRadar = [&](float2 lo, float2 hi) {
 		return hi.x >= crt.x() && lo.x < crt.ex() && hi.y >= crt.y() && lo.y < crt.ey();
 	};
@@ -7325,8 +7322,6 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		float dx = c.x - center_w.x;
 		float dz = c.z - center_w.z;
 		if(!sp && dx * dx + dz * dz > max_r_sq)
-			continue;
-		if(fowStateAt(c.x, c.z) == 0)
 			continue;
 		if(desc->flags & Flags::object_tile) {
 			// Project each footprint through the same isometric transform as the walls.
@@ -7357,7 +7352,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		if(const Door *d = m_world->refEntity<Door>(n)) {
 			float3 c = d->boundingBox().center();
 			float dx = c.x - center_w.x, dz = c.z - center_w.z;
-			if((!sp && dx * dx + dz * dz > max_r_sq) || fowStateAt(c.x, c.z) == 0)
+			if(!sp && dx * dx + dz * dz > max_r_sq)
 				continue;
 			const FBox &bb = d->boundingBox();
 			float2 p0 = toRadar(bb.min().x, bb.min().z);

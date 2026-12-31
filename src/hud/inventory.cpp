@@ -856,14 +856,30 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	if(!spr.isPartial() && seq >= 0 && seq < spr.size() && spr.frameCount(seq) > 0) {
 		// Use the front-facing angle in the equipment display, independently of world facing.
 		int dir = spr.dirCount(seq) * 6 / 8;
+		// The preview breathes independently of tactical time, which can be
+		// paused under an open inventory. Hold the idle pose between cycles.
+		int breathe = actor->proto().animId(Action::breathe, Stance::stand, w.classId());
+		int preview_seq = seq, frame = 0, preview_dir = dir;
+		if(breathe >= 0 && breathe < spr.size() && spr.frameCount(breathe) > 0) {
+			const int frames = spr.frameCount(breathe);
+			constexpr int frames_per_second = 15;
+			int tick = int(std::fmod(getTime() * frames_per_second, frames + frames_per_second));
+			if(tick < frames && spr.frame(breathe, tick).id >= 0) {
+				preview_seq = breathe;
+				frame = tick;
+				preview_dir = spr.dirCount(breathe) * 6 / 8;
+			}
+		}
 		FRect uv;
-		if(auto tex = spr.getFrame(seq, 0, dir, uv, actor->spriteColors())) {
-			IRect srect = spr.getRect(seq, 0, dir);
-			float2 sz(srect.width(), srect.height());
-			float scale = min(fig.width() / max(1.0f, sz.x), fig.height() / max(1.0f, sz.y));
-			scale = min(scale, 1.0f);
-			sz *= scale;
-			float2 pos = (float2)(int2)(fig.center() + float2(3.0f, 3.0f) - sz * 0.5f);
+		if(auto tex = spr.getFrame(preview_seq, frame, preview_dir, uv, actor->spriteColors())) {
+			IRect rest = spr.getRect(seq, 0, dir);
+			IRect pose = spr.getRect(preview_seq, frame, preview_dir);
+			float2 rest_size(rest.size());
+			float scale = min(1.0f, min(fig.width() / max(1.0f, rest_size.x),
+									   fig.height() / max(1.0f, rest_size.y)));
+			float2 sz = float2(pose.size()) * scale;
+			float2 pos = fig.center() + float2(3.0f, 3.0f) - rest_size * (scale * 0.5f);
+			pos = float2(int2(pos + float2(pose.min() - rest.min()) * scale));
 			// Modulate the sprite itself so transparent pixels leave the CRT untouched.
 			out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 			for(int row = 0; row < int(sz.y); row++) {
