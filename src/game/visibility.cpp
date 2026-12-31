@@ -303,6 +303,13 @@ bool WorldViewer::isEntityShown(EntityRef ref) const {
 	return mode != VisEntity::invisible && mode != VisEntity::shadowed;
 }
 
+bool WorldViewer::hasDirectSight(EntityRef ref) const {
+	if(!isEntitySeen(ref))
+		return false;
+	const auto &vis = m_entities[ref.index()];
+	return vis.ref == ref && (vis.mode == VisEntity::visible || vis.mode == VisEntity::blending_in);
+}
+
 bool WorldViewer::isEntitySeen(EntityRef ref) const {
 	return isEntityShown(ref) && !m_entities[ref.index()].sensed;
 }

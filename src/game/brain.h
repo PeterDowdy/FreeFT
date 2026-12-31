@@ -55,7 +55,7 @@ class ActorBrain : public Brain {
 	Brain *clone() const override { return new ActorBrain(*this); }
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
 	void onFailed(OrderTypeId) override;
-	void findActors(int faction_id, const float3 &range, vector<EntityRef> &out);
+	void findActors(int faction_id, vector<EntityRef> &out);
 
 	const string status() const override;
 

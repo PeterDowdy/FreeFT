@@ -597,8 +597,13 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		for(int hand = 0; hand < 2; ++hand) {
 			if(auto plate = res::getGuiTexture(hand ? "btn/rhand_up" : "btn/lhand_up")) {
 				float light = hand == active ? 1.0f : 0.5f;
-				out.setMaterial({plate, ColorId::white, SimpleBlendingMode::normal});
-				out.addFilledRect(weaponBayRect(hand), FColor(light, light, light, alpha()));
+				// Retail clips the trailing two rows and columns, exposing the bar underneath.
+				FRect bay = weaponBayRect(hand);
+				float2 visible_size = bay.size() - float2(2, 2);
+				out.setMaterial({plate, IColor(FColor(light, light, light, alpha())),
+								 SimpleBlendingMode::normal});
+				out.addFilledRect(FRect(bay.min(), bay.min() + visible_size),
+								  FRect(float2(0), visible_size / bay.size()));
 			}
 		}
 		FRect pri_bay = m_hud_weapon->rect() + r.min();
@@ -647,8 +652,8 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 				continue;
 			float2 pos = r.min() + float2(403 + 57 * i, 46);
 			drawInterlacedPortrait(out, m_group_icons[i], FRect(pos, pos + float2(49, 66)),
-								  FRect(0, 0, 1, 1), FColor(Color(110, 255, 64, u8(alpha() * 255))),
-								  true, 0.37f);
+								  FRect(0, 0, 1, 1), FColor(Color(106, 246, 61, u8(alpha() * 255))),
+								  true, 0.38f);
 		}
 		out.setMaterial({});
 	}
@@ -811,7 +816,7 @@ void HudMainPanel::onUpdate(double time_diff) {
 				Weapon nweapon = natural ? Weapon(*natural) : Weapon();
 				int ap = sp ? sp->weaponAPCost(actor, nmode, 0, false, &nweapon) : (kick ? 4 : 3);
 				bay.setWeapon(Item::dummyWeapon());
-				bay.setUnarmed(label, ap);
+				bay.setUnarmed(label, ap, !natural || natural->canCallShot(nmode));
 				bay.setAmmoCount(0);
 				return true;
 			}

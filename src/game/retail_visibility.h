@@ -7,6 +7,35 @@
 
 namespace game {
 
+// BOS 1.27 0x4ff3d3..0x4ff466 compares 3-D distance between points
+// at 90% of unit height. Exactly 50 tiles is still in range.
+constexpr float retail_los_range = 50.0f * world_units_per_retail_tile;
+
+inline float3 retailSightPoint(const FBox &box) {
+	return asXZY(box.center().xz(), box.y() + 0.9f * box.height());
+}
+
+inline bool retailSightInRange(float3 from, float3 to) {
+	float3 d = to - from;
+	return dot(d, d) <= retail_los_range * retail_los_range;
+}
+
+// The AI search sphere (0x51fb1e, 0x62f500) is distinct from direct LOS
+// and from the short-range sense check used by the squad view.
+struct RetailSightSphere {
+	float3 center;
+	float radius;
+
+	bool contains(float3 point) const { return distance(center, point) <= radius; }
+};
+
+inline RetailSightSphere retailSightSphere(float3 feet, float2 dir, int pe, bool sleeping) {
+	if(sleeping)
+		return {feet, ai_sleeping_sight_tiles * world_units_per_retail_tile};
+	float r = (2.5f * pe + 2.0f) * world_units_per_retail_tile;
+	return {feet + asXZY(dir, 0.0f) * (0.4f * r), r};
+}
+
 // Retail visibility of an entity in one client's view (BOS.exe 1.27, fin18).
 // The view pass 0x6e3260 runs 0x6e5910 for every entity. It asks 0x508ff0 whether the
 // local player's squad sees it. 0x508ff0 asks 0x5e3210(member, target, sense = 1, 0) for

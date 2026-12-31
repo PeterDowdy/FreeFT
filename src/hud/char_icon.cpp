@@ -67,6 +67,8 @@ void HudCharIcon::onDraw(Canvas2D &out) const {
 
 	if(in_bar) {
 		// The 63x72 tactical window shows rows 6 through 77 of a 63x85 portrait.
+		// The tactical monitor renders its portrait at reduced intensity.
+		color = FColor(color.r * 0.98f, color.g * 0.98f, color.b * 0.98f, color.a);
 		drawInterlacedPortrait(out, icon, image_rect, FRect(0, 6.0f / 85.0f, 1, 78.0f / 85.0f),
 							  mulAlpha(color, alpha()), false, 0.39f);
 	} else {

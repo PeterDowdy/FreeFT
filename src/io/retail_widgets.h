@@ -73,7 +73,8 @@ inline string wrap(const Font &font, const string &src, float max_width) {
 // btn/small/0 bar + up/dn LED, label in def_style.cfg color_buttonYellow (196,160,40).
 inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &label, bool hover,
 							bool disabled = false, const char *plate = "btn/small/0",
-							const char *up = "btn/small/up", const char *down = "btn/small/dn") {
+							const char *up = "btn/small/up", const char *down = "btn/small/dn",
+							bool native_label = false) {
 	if(auto bar = res::getGuiTexture(plate)) {
 		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(r);
@@ -94,6 +95,15 @@ inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &labe
 	Color col = disabled ? Color(110, 100, 70) : Color(230, 200, 75);
 	FRect text_rect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey());
 	float text_w = float(font.evalExtents(label).width());
+	float label_scale = r.height() / 24.0f;
+	if(native_label && res::retailFonts() && text_w * label_scale <= text_rect.width() - 4.0f) {
+		canvas.pushViewMatrix();
+		canvas.mulViewMatrix(translation(text_rect.x(), r.y() + 2.0f * label_scale, 0.0f) *
+							 scaling(label_scale));
+		res::drawText(font, canvas, float2(0, 0), {col, ColorId::transparent}, label);
+		canvas.popViewMatrix();
+		return;
+	}
 	if(text_w > text_rect.width() - 4.0f && text_w > 0.0f) {
 		// Long labels (e.g. CHANGE PASSWORD) are scaled down to fit the 125-px plate
 		float scale = max(0.6f, (text_rect.width() - 4.0f) / text_w);

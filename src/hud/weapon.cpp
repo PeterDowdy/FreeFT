@@ -40,6 +40,10 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 	const Actor *actor = nullptr;
 	if(const auto *panel = dynamic_cast<const HudMainPanel *>(parent()))
 		actor = panel->activeActor();
+	const auto *sp = game::SinglePlayerMode::activeInstance();
+	int aim_zone = sp && m_active_hand ? clamp(sp->aimZone(actor), 0, 5) : 0;
+	bool left_hand = !actor || (actor->inventory().activeHand() == 0) == m_active_hand;
+	bool can_call_shot = m_unarmed_can_call_shot;
 
 	bool is_melee = m_weapon.isDummy();
 	// Retail bay labels (r3_inv, hud_fieldMedicKit): (230, 200, 75) on the active hand, exactly
@@ -165,23 +169,19 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		if(res::retailFonts())
 			mode_label = toUpper(mode_label);
 
-		int aim_zone = 0;
-		const auto *sp = game::SinglePlayerMode::activeInstance();
-		if(sp && m_active_hand)
-			aim_zone = sp->aimZone(actor);
+		can_call_shot = m_weapon.proto().canCallShot(active_mode);
 		static const char *s_aim_names[6] = {"", "Head", "Eyes", "Arms", "Legs", "Groin"};
-		int clamped_aim = clamp(aim_zone, 0, 5);
-		string mode_text = clamped_aim != 0 ?
-							   format("% (%)", mode_label, s_aim_names[clamped_aim]) :
+		string mode_text = aim_zone != 0 ?
+							   format("% (%)", mode_label, s_aim_names[aim_zone]) :
 							   string(mode_label);
 
-		int ap_cost = (clamped_aim != 0 || active_mode == AttackMode::burst) ? 5 : 4;
+		int ap_cost = (aim_zone != 0 || active_mode == AttackMode::burst) ? 5 : 4;
 		if(active_mode != AttackMode::single && active_mode != AttackMode::burst)
-			ap_cost = clamped_aim != 0 ? 4 : 3;
+			ap_cost = aim_zone != 0 ? 4 : 3;
 
 		if(sp)
 			ap_cost = m_active_hand ?
-						  sp->weaponAPCost(actor, active_mode, clamped_aim) :
+						  sp->weaponAPCost(actor, active_mode, aim_zone) :
 						  sp->weaponAPCost(actor, active_mode, 0, false, &m_weapon);
 
 		FRect label_rect = label_area;
@@ -200,9 +200,8 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 
 		if(m_weapon.proto().max_ammo > 0) {
 			// The retail cartridge scale has nineteen two-pixel marks in a 9x42 channel.
-			bool left = actor && (actor->inventory().activeHand() == 0) == m_active_hand;
 			float2 pos = rect.min() + float2(129, 5);
-			if(auto channel = res::getGuiTexture(left ? "btn/lhand_upa" : "btn/rhand_upa")) {
+			if(auto channel = res::getGuiTexture(left_hand ? "btn/lhand_upa" : "btn/rhand_upa")) {
 				out.setMaterial({channel, ColorId::white, SimpleBlendingMode::normal});
 				out.addFilledRect(FRect(pos, pos + float2(9, 42)));
 			}
@@ -231,6 +230,17 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		res::drawText(sfont, out, label_rect,
 				   {(IColor)label_color, ColorId::transparent, HAlign::left, VAlign::bottom},
 				   format("%AP", m_unarmed_ap >= 0 ? m_unarmed_ap : 3));
+	}
+
+	if(m_active_hand && can_call_shot) {
+		auto name = left_hand ? (aim_zone ? "btn/lhand_upt1" : "btn/lhand_upt0") :
+								(aim_zone ? "btn/rhand_upt1" : "btn/rhand_upt0");
+		if(auto target = res::getGuiTexture(name)) {
+			float2 pos = rect.min() + float2(117, 47);
+			out.setMaterial({target, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(pos, pos + float2(target->size2D())));
+			out.setMaterial({});
+		}
 	}
 
 	if(actor && !actor->isDead() && actor->stance() == Stance::prone && is_melee) {

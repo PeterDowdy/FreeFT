@@ -5464,6 +5464,18 @@ static void testCamp17KeptMapsUnknownLocations() {
 
 static void testFin18SayVisibility() {
 	printf("[TEST] fin18: retail sense term 0x5e3210 and +0xb2 0x20 for Say:...\n");
+	float3 origin(0, 0, 0);
+	CHECK(retailSightPoint(FBox(origin, float3(4, 10, 6))) == float3(2, 9, 3));
+	CHECK(retailSightInRange(origin, float3(200, 0, 0)));
+	CHECK(!retailSightInRange(origin, float3(200, 1, 0)));
+	CHECK(!retailSightInRange(origin, float3(201, 0, 0)));
+	auto scan = retailSightSphere(origin, float2(1, 0), 8, false);
+	CHECK(scan.radius == 88 && scan.contains(float3(120, 0, 0)));
+	CHECK(!scan.contains(float3(-60, 0, 0)));
+	auto asleep = retailSightSphere(origin, float2(1, 0), 8, true);
+	CHECK(asleep.contains(float3(12, 0, 0)) && !asleep.contains(float3(12, 1, 0)));
+	CHECK(retailSightInRange(origin, float3(160, 0, 0)));
+	CHECK(!retailSenses(origin, float3(160, 0, 0), 8));
 	// 1.2 x PE retail tiles (4 FreeFT units each), 3-D, height difference in (-1, 2.5) tiles
 	float3 me(100, 0, 100);
 	CHECK(retailSenses(me, float3(100 + 4 * 5.9f, 0, 100), 5));	// 5.9 < 6
