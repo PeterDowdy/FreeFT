@@ -190,6 +190,11 @@ static Maybe<FontData> loadRetailSpinnerFont(const string &path) {
 	auto image = Image::load(path);
 	if(!image)
 		return none;
+	// The spinner artwork stores its color contribution separately from coverage.
+	// Clear both channels where the retail alpha test discards a texel.
+	for(auto &pixel : image->pixels<IColor>())
+		if(pixel.a < 26)
+			pixel = IColor(0, 0, 0, 0);
 	int2 size = image->size();
 	int cell = size.x / 14;
 	if(cell < 2)

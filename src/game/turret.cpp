@@ -3,6 +3,7 @@
 // Modified in fork by Peter Dowdy (2026)
 
 #include "game/turret.h"
+#include "game/retail_visibility.h"
 
 #include "game/all_orders.h"
 #include "game/game_mode.h"
@@ -130,9 +131,6 @@ void Turret::onImpact(DamageType damage_type, float damage, const float3 &force,
 	ThinkingEntity::onImpact(damage_type, damage, force, source);
 }
 
-static const float feel_distance = 30.0;
-static const float max_distance = 300.0;
-
 bool Turret::canSee(EntityRef target_ref, bool simple_test) {
 	const Entity *target = refEntity(target_ref);
 	if(!target || isDead())
@@ -140,10 +138,8 @@ bool Turret::canSee(EntityRef target_ref, bool simple_test) {
 
 	const FBox &box = boundingBox();
 	const FBox &target_box = target->boundingBox();
-	float dist = distance(box, target_box);
-	float3 eye_pos = asXZY(box.center().xz(), box.y() + box.height() * 0.75f);
-
-	if(dist > max_distance)
+	float3 eye_pos = retailSightPoint(box);
+	if(!retailSightInRange(eye_pos, retailSightPoint(target_box)))
 		return false;
 
 	if(simple_test)

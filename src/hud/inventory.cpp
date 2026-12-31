@@ -761,7 +761,8 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 		int vals[7] = {rpg->str, rpg->per, rpg->end, rpg->cha, rpg->intel, rpg->agi, rpg->lck};
 		std::copy(vals, vals + 7, special);
 	}
-	int ac = special[5];
+	const auto derived = rpg ? retailDerivedStats(*rpg) : game::RetailDerivedStats{};
+	int ac = rpg ? derived.armor_class : special[5];
 	if(!inv.armour().isDummy())
 		ac += inv.armour().proto().armor_class;
 
@@ -788,6 +789,16 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 		 max(armDr(DamageType::laser), armDr(DamageType::plasma))},
 		{"Electric", armDt(DamageType::electric), armDr(DamageType::electric)},
 	};
+	using game::RetailDamageType;
+	constexpr RetailDamageType resist_types[] = {
+		RetailDamageType::normal, RetailDamageType::fire, RetailDamageType::gas,
+		RetailDamageType::explode, RetailDamageType::energy, RetailDamageType::electrical,
+	};
+	for(size_t i = 0; i < std::size(resists); i++) {
+		int type = int(resist_types[i]);
+		resists[i].dt += derived.thresh[type];
+		resists[i].dr += derived.resist[type];
+	}
 
 	const Weapon &w = inv.weapon();
 	string wname = w.isDummy() ? string("Unarmed") :
@@ -799,7 +810,7 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	if(auto mode = actor->validateAttackMode(none); mode && isMelee(*mode) && !w.isDummy()) {
 		rng = max(1, int(std::lround(w.proto().retailModeRangeTiles(*mode))));
 		if(rpg)
-			bonus = retailDerivedStats(*rpg).melee_damage;
+			bonus = derived.melee_damage;
 	}
 	string dmg_str;
 	if(w.proto().max_dmg > 0.0f)

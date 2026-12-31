@@ -725,9 +725,6 @@ void Actor::updateArmour() {
 
 WeaponClass Actor::equippedWeaponClass() const { return m_inventory.weapon().classId(); }
 
-static const float feel_distance = 30.0;
-static const float max_distance = 300.0;
-
 bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 	const Entity *target = refEntity(target_ref);
 	if(!target || isDead())
@@ -735,16 +732,11 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 
 	const FBox &box = boundingBox();
 	const FBox &target_box = target->boundingBox();
-	float dist = distance(box, target_box);
-	float3 eye_pos = asXZY(box.center().xz(), box.y() + box.height() * 0.75f);
-
-	if(dist > max_distance)
+	float3 eye_pos = retailSightPoint(box);
+	if(!retailSightInRange(eye_pos, retailSightPoint(target_box)))
 		return false;
 
 	if(sneakHiddenFrom(*target))
-		return false;
-
-	if(dist > feel_distance && !isInsideFrustum(eye_pos, asXZY(dir(), 0.0f), 0.1f, target_box))
 		return false;
 
 	if(simple_test)

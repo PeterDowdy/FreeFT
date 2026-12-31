@@ -28,6 +28,7 @@
 #include "game/world_map.h"
 #include "game/turret.h"
 #include "game/world.h"
+#include "game/visibility.h"
 #include "navi_map.h"
 #include "res_manager.h"
 #include <fwk/math/rotation.h>
@@ -4807,6 +4808,38 @@ int testStartingEquipment() {
 		if(loaded) {
 			auto world = enter();
 			verify(*world, "Reloaded campaign", true);
+			// Use the disposable reloaded world so this probe cannot change the save.
+			auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+			const auto *pc = sp && sp->pcCount() > 1 ? sp->pcAt(1) : nullptr;
+			auto *fs = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+			Actor *target = nullptr;
+			for(int n = 0; fs && n < world->entityCount(); ++n) {
+				auto *a = world->refEntity<Actor>(n);
+				if(a && !a->isDead() && world->factionsHostile(fs->factionId(), a->factionId())) {
+					target = a;
+					break;
+				}
+			}
+			check(fs && target, "Farsight and a living hostile for the visibility check");
+			if(fs && target) {
+				const auto ref = target->ref();
+				// Find a clear direction outside the old 10.5-tile fog cutoff.
+				for(int i = 0; i < 16; ++i) {
+					float angle = i * 3.14159265f / 8;
+					float3 dir(std::cos(angle), 0, std::sin(angle));
+					target->setPos(fs->pos() + dir * (20 * world_units_per_retail_tile));
+					if(world->isInside(target->boundingBox()) && fs->canSee(ref))
+						break;
+				}
+				WorldViewer viewer(world, fs->ref());
+				viewer.update(0.1);
+				check(fs->canSee(ref) && !fs->senses(ref) && viewer.hasDirectSight(ref),
+					  "Farsight and the squad view agree on direct sight at 20 tiles");
+				target->setPos(fs->pos() + float3(52 * world_units_per_retail_tile, 0, 0));
+				viewer.update(0.1);
+				check(!fs->canSee(ref) && !viewer.hasDirectSight(ref),
+					  "A fading target beyond 50 tiles loses direct sight immediately");
+			}
 		}
 		takeSaveJustLoaded();
 	}

@@ -59,6 +59,8 @@ class WorldViewer {
 	// Shown and seen, not only sensed (retail +0xb2: 0x10 set, 0x20 clear; ClientWindow
 	// 0x4776e0's test for a Say: text, 0x4a2787 / 0x4a1580 for the hover name and hit %)
 	bool isEntitySeen(EntityRef) const;
+	// Current LOS only. A fading contact must not give away its new position.
+	bool hasDirectSight(EntityRef) const;
 	bool isEntitySensedOnly(EntityRef ref) const {
 		return isEntityShown(ref) && !isEntitySeen(ref);
 	}

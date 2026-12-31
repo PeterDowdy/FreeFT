@@ -3,6 +3,7 @@
 // Modified in fork by Peter Dowdy (2026)
 
 #include "game/brain.h"
+#include "game/retail_visibility.h"
 #include "game/combat_text.h"
 #include "game/actor.h"
 #include "game/ai_tactics.h"
@@ -845,22 +846,16 @@ static bool corpseHasLootItem(const Actor &corpse, const string &loot_proto) {
 	return same(inv.handItem(0)) || same(inv.handItem(1)) || same(inv.armour());
 }
 
+static RetailSightSphere aiSightSphere(const Actor &actor, bool sleeping) {
+	int pe = actor.currentPerception();
+	return retailSightSphere(actor.pos(), actor.dir(), pe > 0 ? pe : 5, sleeping);
+}
+
 EntityRef ActorBrain::findSeenCorpse(const Actor &actor) const {
-	int per = 5;
-	if(const auto *sp = SinglePlayerMode::activeInstance(); sp && sp->soldierRPGForEntity(actor.ref()))
-		per = sp->soldierRPGForEntity(actor.ref())->per;
-	else
-		actor.retailNpcPerception(per);
-	float radius = (float(per) * 2.5f + 2.0f) * world_units_per_retail_tile;
-	float2 dir = actor.dir();
-	float3 center = actor.pos() + float3(dir.x, 0.0f, dir.y) * (0.4f * radius);
-	if(m_sleeping) { // 0x51fb1e: a 3-tile sphere around a sleeping unit
-		radius = ai_sleeping_sight_tiles * world_units_per_retail_tile;
-		center = actor.pos();
-	}
+	auto [center, radius] = aiSightSphere(actor, m_sleeping);
 	bool looter = m_nature == AINature::looter;
 	vector<ObjectRef> ents;
-	m_world->findAll(ents, FBox(center - float3(radius, 30.0f, radius), center + float3(radius, 30.0f, radius)),
+	m_world->findAll(ents, FBox(center - float3(radius), center + float3(radius)),
 					 {Flags::actor, m_entity_ref});
 	EntityRef best;
 	float best_dist = inf;
@@ -1121,19 +1116,22 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 
 void ActorBrain::onFailed(OrderTypeId) { m_failed_orders++; }
 
-void ActorBrain::findActors(int faction_id, const float3 &range, vector<EntityRef> &out) {
+void ActorBrain::findActors(int faction_id, vector<EntityRef> &out) {
 	ThinkingEntity *entity = this->entity();
 	if(!entity)
 		return;
 
-	FBox close_prox = entity->boundingBox().enlarge(range);
+	const Actor *observer = actor();
+	auto scan = observer ? aiSightSphere(*observer, m_sleeping) :
+						   RetailSightSphere{entity->pos(), retail_los_range};
+	FBox close_prox(scan.center - float3(scan.radius), scan.center + float3(scan.radius));
 
 	vector<ObjectRef> close_ents;
 	m_world->findAll(close_ents, close_prox, {Flags::actor, m_entity_ref});
 	for(int n = 0; n < (int)close_ents.size(); n++) {
 		ThinkingEntity *nearby = m_world->refEntity<ThinkingEntity>(close_ents[n]);
 
-		if(nearby && !nearby->isDying())
+		if(nearby && !nearby->isDying() && scan.contains(nearby->pos()))
 			if(faction_id == -1 ? isEnemy(nearby->factionId()) : faction_id == nearby->factionId())
 				if(entity->canSee(nearby->ref()))
 					out.push_back(nearby->ref());
@@ -1303,9 +1301,7 @@ void ActorBrain::think() {
 
 		{
 			vector<EntityRef> enemies;
-			// 0x51fb1e: a sleeping unit perceives only a 3-tile sphere around it
-			float sight = m_sleeping ? ai_sleeping_sight_tiles * world_units_per_retail_tile : 100.0f;
-			findActors(-1, float3(sight, 30, sight), enemies);
+			findActors(-1, enemies);
 
 			bool had_target = bool(m_target);
 			for(int n = 0; n < (int)enemies.size(); n++) {
@@ -1364,7 +1360,7 @@ void ActorBrain::think() {
 		}
 		if(!can_see && m_target) {
 			vector<EntityRef> alt_candidates;
-			findActors(-1, float3(100, 30, 100), alt_candidates);
+			findActors(-1, alt_candidates);
 			if(sp) {
 				vector<EntityRef> detectable;
 				for(const EntityRef &cand : alt_candidates) {

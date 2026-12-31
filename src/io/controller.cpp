@@ -34,6 +34,7 @@
 #include "game/turret.h"
 #include "game/vehicle.h"
 #include "game/visibility.h"
+#include "game/retail_visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
 #include "game/combat_text.h"
@@ -1880,6 +1881,16 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 		Str map_name = m_world->mapName();
 		// A loaded save continues the mission: no briefing
 		auto restored = takeSaveJustLoaded();
+		// Frame the arrival zone in the visible area above the tactical bar.
+		// Keep explicit camera requests and restored games independent of arrival.
+		if(restored == SaveRestore::none) {
+			const auto *zone = m_world->refEntity<Trigger>(singlePlayerMode()->arrivalSpawnZone());
+			if(zone && zone->tag() == "SinglePlayerSpawn") {
+				FBox box = zone->boundingBox();
+				float3 anchor = asXZY(box.center().xz(), box.y());
+				m_view_pos = int2(worldToScreen(anchor)) - resolution / 2 + int2(0, 64);
+			}
+		}
 		if(restored != SaveRestore::none) {
 			// Saved on the world map (location Wastelands): back on it
 			if(restored == SaveRestore::world_map)
@@ -3861,17 +3872,18 @@ void Controller::updateFogOfWar() {
 		if(cell == 2)
 			cell = 1;
 
-	auto revealFromActor = [&](const Actor *a, int pe) {
+	auto revealFromActor = [&](const Actor *a) {
 		if(!a || a->isDead())
 			return;
-		float3 pos = a->pos();
+		const FBox box = a->boundingBox();
+		float3 pos = asXZY(box.center().xz(), box.y());
 		m_fow_ground_y = pos.y;
-		float radius = 22.0f + float(clamp(pe, 1, 10)) * 2.5f;
+		// Approximate terrain discovery with the retail perception sphere. A
+		// direct sighting beyond it is handled separately at composition time.
+		auto [center, radius] = retailSightSphere(pos, a->dir(), a->currentPerception(), false);
 		float radius_sq = radius * radius;
-		FBox abox = a->boundingBox();
-		float eye_y = abox.y() + max(2.2f, abox.height() * 0.85f);
-		float target_y = (a->stance() == Stance::prone) ? (pos.y + 2.2f) : (pos.y + 5.5f);
-		float3 eye(pos.x, eye_y, pos.z);
+		float3 eye = retailSightPoint(box);
+		float target_y = eye.y;
 
 		int pc_cx = clamp(int(std::floor(pos.x / s_fow_cell_size)), 0, m_fow_w - 1);
 		int pc_cz = clamp(int(std::floor(pos.z / s_fow_cell_size)), 0, m_fow_h - 1);
@@ -3880,28 +3892,24 @@ void Controller::updateFogOfWar() {
 				m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)] = 2;
 		}
 
-		int min_cx = clamp(int(std::floor((pos.x - radius) / s_fow_cell_size)), 0, m_fow_w - 1);
-		int max_cx = clamp(int(std::floor((pos.x + radius) / s_fow_cell_size)), 0, m_fow_w - 1);
-		int min_cz = clamp(int(std::floor((pos.z - radius) / s_fow_cell_size)), 0, m_fow_h - 1);
-		int max_cz = clamp(int(std::floor((pos.z + radius) / s_fow_cell_size)), 0, m_fow_h - 1);
+		int min_cx = clamp(int(std::floor((center.x - radius) / s_fow_cell_size)), 0, m_fow_w - 1);
+		int max_cx = clamp(int(std::floor((center.x + radius) / s_fow_cell_size)), 0, m_fow_w - 1);
+		int min_cz = clamp(int(std::floor((center.z - radius) / s_fow_cell_size)), 0, m_fow_h - 1);
+		int max_cz = clamp(int(std::floor((center.z + radius) / s_fow_cell_size)), 0, m_fow_h - 1);
 
 		for(int cz = min_cz; cz <= max_cz; cz++) {
 			float wz = (float(cz) + 0.5f) * s_fow_cell_size;
-			float dz = wz - pos.z;
+			float dz = wz - center.z;
 			float dz2 = dz * dz;
 			for(int cx = min_cx; cx <= max_cx; cx++) {
 				uint8_t &cell = m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
 				if(cell == 2)
 					continue;
 				float wx = (float(cx) + 0.5f) * s_fow_cell_size;
-				float dx = wx - pos.x;
+				float dx = wx - center.x;
 				float dist_sq = dx * dx + dz2;
 				if(dist_sq > radius_sq)
 					continue;
-				if(dist_sq <= 4.0f) {
-					cell = 2;
-					continue;
-				}
 				float3 target(wx, target_y, wz);
 				float3 ray_start = eye;
 				bool blocked = false;
@@ -3934,12 +3942,10 @@ void Controller::updateFogOfWar() {
 			const Actor *a = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
 			if(!a || a->isDead())
 				continue;
-			const auto &rpg = sp->soldierRPG(member->character().name());
-			int pe = rpg.per;
-			revealFromActor(a, pe);
+			revealFromActor(a);
 		}
 	} else if(const Actor *a = getActor()) {
-		revealFromActor(a, 6);
+		revealFromActor(a);
 	}
 
 	// 1-pass border expansion so interior walls bordering visible rooms show cleanly
@@ -7245,6 +7251,15 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 			}
 }
 
+// Team alignment can change during a mission independently of the faction ID.
+static FColor contactColor(const World &world, int faction_id) {
+	switch(squadRelation(world, faction_id)) {
+	case 0: return FColor(0.25f, 0.90f, 1.0f, 0.95f);
+	case 1: return FColor(1.0f, 0.24f, 0.20f, 0.98f);
+	default: return FColor(Color(127, 127, 127));
+	}
+}
+
 void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) const {
 	const auto *sp = singlePlayerMode();
 	float2 vp_size = float2(canvas.viewport().size());
@@ -7342,7 +7357,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		if(const Door *d = m_world->refEntity<Door>(n)) {
 			float3 c = d->boundingBox().center();
 			float dx = c.x - center_w.x, dz = c.z - center_w.z;
-			if(dx * dx + dz * dz > max_r_sq || fowStateAt(c.x, c.z) == 0)
+			if((!sp && dx * dx + dz * dz > max_r_sq) || fowStateAt(c.x, c.z) == 0)
 				continue;
 			const FBox &bb = d->boundingBox();
 			float2 p0 = toRadar(bb.min().x, bb.min().z);
@@ -7361,16 +7376,13 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			}
 			float3 p = act->pos();
 			float dx = p.x - center_w.x, dz = p.z - center_w.z;
-			if(dx * dx + dz * dz > max_r_sq)
+			if(!sp && dx * dx + dz * dz > max_r_sq)
 				continue;
 			if(sp) {
-				if(act->factionId() == 0) {
-					canvas.addFilledEllipse(toRadar(p.x, p.z), float2(2.2f, 2.2f),
-											FColor(0.25f, 0.90f, 1.0f, 0.95f), 8);
-				} else if(fowStateAt(p.x, p.z) == 2) {
-					canvas.addFilledEllipse(toRadar(p.x, p.z), float2(2.4f, 2.4f),
-											FColor(1.0f, 0.24f, 0.20f, 0.98f), 8);
-				}
+				if(!m_viewer.hasDirectSight(act->ref()))
+					continue;
+				FColor color = contactColor(*m_world, act->factionId());
+				canvas.addFilledEllipse(toRadar(p.x, p.z), float2(3.1f, 3.1f), color, 12);
 			} else {
 				const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 				bool same_team = dm && dm->isTeamMode() && active_pc &&
@@ -7865,7 +7877,30 @@ void Controller::drawFogOfWar(Canvas2D &canvas) const {
 	quad_verts.reserve(size_t(min(approx_cells, 4096)) * 4);
 	quad_colors.reserve(size_t(min(approx_cells, 4096)) * 4);
 
+	// Fog is composited after the scene. Keep the projected body of a directly
+	// seen unit clear, including its head on higher ground. This transient
+	// mask neither explores terrain nor draws the unit over an occluding wall.
+	const int stride = cx1 - cx0 + 3;
+	vector<uint8_t> visible_body(stride * (cz1 - cz0 + 3), 0);
+	auto bodyCell = [&](int x, int z) { return (z - cz0 + 1) * stride + x - cx0 + 1; };
+	auto project = [&](float3 point) {
+		return screenToWorld(worldToScreen(point) + gy_off) / s_fow_cell_size;
+	};
+	for(int n = 0; n < m_world->entityCount(); ++n) {
+		const auto *unit = m_world->refEntity<ThinkingEntity>(n);
+		if(!unit || unit->isDead() || !m_viewer.hasDirectSight(unit->ref()))
+			continue;
+		FBox box = unit->boundingBox();
+		float2 feet = project(asXZY(box.center().xz(), box.y()));
+		float2 head = project(asXZY(box.center().xz(), box.ey()));
+		float2 lo = vmin(feet, head), hi = vmax(feet, head);
+		for(int z = max(cz0 - 1, int(lo.y) - 1); z <= min(cz1 + 1, int(hi.y) + 1); ++z)
+			for(int x = max(cx0 - 1, int(lo.x) - 1); x <= min(cx1 + 1, int(hi.x) + 1); ++x)
+				visible_body[bodyCell(x, z)] = 1;
+	}
 	auto cellAlpha = [&](int x, int z) -> int {
+		if(visible_body[bodyCell(x, z)])
+			return 0;
 		if(x < 0 || z < 0 || x >= m_fow_w || z >= m_fow_h)
 			return 255;
 		uint8_t st = m_fow_grid[size_t(z) * size_t(m_fow_w) + size_t(x)];
@@ -8507,18 +8542,10 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 								if(act->ref() == m_actor_ref)
 									canvas.addEllipse(pt, float2(6.0f, 6.0f),
 													  FColor(1.0f, 0.94f, 0.40f, 0.98f), 12);
-							} else if(act->factionId() == 0) {
-								if(fowAt(p.x, p.z) > 0) {
-									float2 pt = toMap(p.x, p.z);
-									canvas.addFilledEllipse(pt, float2(2.8f, 2.8f),
-															FColor(0.25f, 0.92f, 1.0f, 0.95f), 8);
-								}
-							} else {
-								if(fowAt(p.x, p.z) == 2) {
-									float2 pt = toMap(p.x, p.z);
-									canvas.addFilledEllipse(pt, float2(2.8f, 2.8f),
-															FColor(1.0f, 0.25f, 0.20f, 0.98f), 8);
-								}
+							} else if(m_viewer.hasDirectSight(act->ref())) {
+								float2 pt = toMap(p.x, p.z);
+								FColor color = contactColor(*m_world, act->factionId());
+								canvas.addFilledEllipse(pt, float2(2.8f, 2.8f), color, 8);
 							}
 						}
 					}
@@ -9321,9 +9348,28 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	// gone: retail shows neither
 }
 
-// Retail drums use a two-pixel gap between their 13-pixel digit cells.
+// Retail drums composite the digit's stored RGB over the background attenuated
+// by its alpha. Use two passes with the canvas's standard blend modes.
 static void drawRetailDrum(Canvas2D &canvas, float2 origin, Str digits, float scale = 1.0f) {
 	const auto &font = res::getFont("bos_spin_large");
+	const auto texture = font.texture();
+	if(texture && texture->size2D() == int2(182, 22)) {
+		for(auto mode : {SimpleBlendingMode::normal, SimpleBlendingMode::additive}) {
+			canvas.setMaterial({texture, mode == SimpleBlendingMode::normal ? ColorId::black :
+																		ColorId::white, mode});
+			for(int i = 0; i < digits.size(); i++) {
+				char digit = digits[i];
+				int cell = digit == '-' ? 13 : digit - '0';
+				if(cell < 0 || (cell > 9 && digit != '-'))
+					continue;
+				float2 pos = origin + float2(i * 15, 0) * scale;
+				canvas.addFilledRect(FRect(pos, pos + float2(13, 22) * scale),
+									 FRect(cell / 14.0f, 0, (cell + 1) / 14.0f, 1));
+			}
+		}
+		canvas.setMaterial({});
+		return;
+	}
 	canvas.pushViewMatrix();
 	canvas.mulViewMatrix(translation(float3(origin.x, origin.y, 0.0f)) * scaling(scale));
 	for(int i = 0; i < digits.size(); ++i)
@@ -9439,7 +9485,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 
 	FRect close_btn = skilldexCloseBtnRect(panel);
 	retail_ui::drawSmallButton(canvas, close_btn, "CLOSE", pointInRect(mpos, close_btn),
-							   false, "btn/med/4", "btn/med/up", "btn/med/dn");
+							   false, "btn/med/4", "btn/med/up", "btn/med/dn", true);
 }
 
 namespace {
@@ -10023,9 +10069,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	// The empty skill-point drum leaves the slider parked on the first row.
 	if(sp && !preview && rpg->skill_points == 0 && m_charsheet_alloc_history.empty()) {
 		retail_ui::drawGui(canvas, "btn/sk_slider", FRect(pos(554, 58), pos(597, 87)));
-		const FColor disabled(0.7f, 0.7f, 0.7f, 1.0f);
-		retail_ui::drawGui(canvas, "btn/splus_up", FRect(pos(578, 62), pos(592, 72)), disabled);
-		retail_ui::drawGui(canvas, "btn/sminus_up", FRect(pos(578, 73), pos(592, 83)), disabled);
+		retail_ui::drawGui(canvas, "btn/splus_up", FRect(pos(578, 62), pos(592, 72)));
+		retail_ui::drawGui(canvas, "btn/sminus_up", FRect(pos(578, 73), pos(592, 83)));
 	}
 
 	// Upper-right CRT: skills in retail order
@@ -10108,11 +10153,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	const bool show_bio_heading = hover_desc.empty() && m_modal_status.empty() && rpg->skill_points == 0;
 	if(show_bio_heading) {
 		res::drawText(res::getFont("bos_tallthin"), canvas, retail_sp_font ? pos(317, 270) : pos(315, 269),
-					  {ink, ColorId::transparent},
+					  {retail_sp_font ? Color(ColorId::black) : ink, ColorId::transparent},
 					  name);
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(FRect(pos(315, 297), pos(590, 298)),
-								 retail_sp_font ? FColor(ink) : FColor(0.20f, 0.16f, 0.10f));
+		canvas.addFilledRect(FRect(pos(315, 297), pos(590, retail_sp_font ? 299 : 298)),
+								 retail_sp_font ? FColor(0, 0, 0, 0.71f) : FColor(0.20f, 0.16f, 0.10f));
 		canvas.setMaterial({});
 	}
 	string wrapped_note = wrapText(font, note_txt, (show_bio_heading ? 227.0f : note.width()) * sx);
@@ -10126,7 +10171,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 
 	// Clickable retail CANCEL and DONE buttons at bottom-right
 	auto drawCharSheetBtn = [&](const FRect &rect, const string &label, const char *art) {
-		retail_ui::drawSmallButton(canvas, rect, label, pointInRect(mpos, rect), false, art);
+		retail_ui::drawSmallButton(canvas, rect, label, pointInRect(mpos, rect), false, art,
+								  "btn/small/up", "btn/small/dn", true);
 	};
 	if(!preview)
 		drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL", "btn/small/4");
