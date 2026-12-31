@@ -7279,6 +7279,20 @@ static FColor contactColor(const World &world, int faction_id) {
 	}
 }
 
+// The authored contact marker stays seven pixels wide as the map zooms.
+static void drawRadarContact(Canvas2D &canvas, const PVImageView &marker, float2 center, FColor color) {
+	if(marker) {
+		float2 size(marker->size2D());
+		float2 pos(std::floor(center.x) - std::floor(size.x * 0.5f),
+				   std::floor(center.y) - std::floor(size.y * 0.5f));
+		canvas.setMaterial({marker, IColor(color), SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(pos, pos + size));
+		canvas.setMaterial({});
+	} else {
+		canvas.addFilledEllipse(center, float2(3.1f, 3.1f), color, 12);
+	}
+}
+
 void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) const {
 	const auto *sp = singlePlayerMode();
 	float2 vp_size = float2(canvas.viewport().size());
@@ -7361,6 +7375,8 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			canvas.addSegment(p0, p1, wall_col);
 	}
 
+	const auto marker = sp ? res::getGuiTexture("misc/mmap/circle1") : PVImageView();
+
 	// Doors & Actors
 	for(int n = 0; n < m_world->entityCount(); n++) {
 		if(const Door *d = m_world->refEntity<Door>(n)) {
@@ -7391,7 +7407,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 				if(!m_viewer.hasDirectSight(act->ref()))
 					continue;
 				FColor color = contactColor(*m_world, act->factionId());
-				canvas.addFilledEllipse(toRadar(p.x, p.z), float2(3.1f, 3.1f), color, 12);
+				drawRadarContact(canvas, marker, toRadar(p.x, p.z), color);
 			} else {
 				const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 				bool same_team = dm && dm->isTeamMode() && active_pc &&
@@ -7412,8 +7428,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
 			if(!act || act->isDead())
 				continue;
-			float2 pt = toRadar(act->pos().x, act->pos().z);
-			canvas.addFilledEllipse(pt, float2(3.1f, 3.1f), FColor(1, 1, 1), 12);
+			drawRadarContact(canvas, marker, toRadar(act->pos().x, act->pos().z), FColor(1, 1, 1));
 		}
 	} else if(active_pc && !active_pc->isDead()) {
 		float2 pt = toRadar(active_pc->pos().x, active_pc->pos().z);
