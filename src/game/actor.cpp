@@ -100,7 +100,10 @@ Actor::Actor(CXmlNode node)
 	if(auto stance = node.tryAttrib("stance"))
 		if(auto value = maybeFromString<Stance>(stance))
 			m_stance = *value;
-	if(node.attrib<bool>("deactivated", false))
+	int mobility;
+	string move_state;
+	retailAIMoveType(mobility, move_state);
+	if(node.attrib<bool>("deactivated", false) || move_state == "Deactivate")
 		m_dormancy = Dormancy::deactivated;
 	else if(node.attrib<bool>("burrowed", false))
 		m_dormancy = Dormancy::burrowed;
@@ -366,6 +369,8 @@ void Actor::save(MemoryStream &sr) const {
 }
 
 FlagsType Actor::flags() const {
+	if(m_dormancy == Dormancy::deactivated)
+		return Flags::dynamic_entity | Flags::inactive;
 	return Flags::actor | Flags::dynamic_entity | (isDead() ? (FlagsType)0 : Flags::colliding);
 }
 
@@ -457,6 +462,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
+	if(m_dormancy == Dormancy::deactivated)
+		return;
 	// Burrowed actors come out when hit. Deactivated ones (retail move state "Deactivate",
 	// actor+0x1a5) are woken only by a new Player Move State (BOS.exe 0x531850 is the only
 	// caller of the wake vfunc 0x7b0): damage does not wake them.
@@ -727,7 +734,7 @@ WeaponClass Actor::equippedWeaponClass() const { return m_inventory.weapon().cla
 
 bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 	const Entity *target = refEntity(target_ref);
-	if(!target || isDead())
+	if(!target || isDead() || ((flags() | target->flags()) & Flags::inactive))
 		return false;
 
 	const FBox &box = boundingBox();
@@ -793,7 +800,8 @@ int Actor::currentPerception() const {
 
 bool Actor::senses(EntityRef target_ref) {
 	const auto *target = dynamic_cast<const ThinkingEntity *>(refEntity(target_ref));
-	if(!target || isDead() || target->isDead() || target == this || sneakHiddenFrom(*target))
+	if(!target || isDead() || target->isDead() || target == this ||
+	   ((flags() | target->flags()) & Flags::inactive) || sneakHiddenFrom(*target))
 		return false;
 	auto feet = [](const FBox &b) { return float3(b.center().x, b.y(), b.center().z); };
 	float3 from = feet(boundingBox()), to = feet(target->boundingBox());
@@ -1084,6 +1092,8 @@ bool Actor::useStimpakOn(Actor &patient) {
 }
 
 void Actor::think() {
+	if(m_dormancy == Dormancy::deactivated)
+		return;
 	float dt = timeDelta();
 	if(m_leg_cripple_timer > 0.0f)
 		m_leg_cripple_timer = max(0.0f, m_leg_cripple_timer - dt);
@@ -1126,6 +1136,8 @@ void Actor::lookAt(const float3 &pos, bool at_once) { //TODO: rounding
 }
 
 void Actor::nextFrame() {
+	if(m_dormancy == Dormancy::deactivated)
+		return;
 	setDirAngle(blendAngles(dirAngle(), m_target_angle, pi / 4.0f));
 	ThinkingEntity::nextFrame();
 }

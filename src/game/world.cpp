@@ -196,7 +196,7 @@ void World::simulate(double time_diff) {
 			continue;
 
 		object.ptr->think();
-		if(object.flags & Flags::dynamic_entity)
+		if(object.ptr->flags() & Flags::dynamic_entity)
 			m_entity_map.update(n);
 
 		for(int f = 0; f < frame_skip; f++)
@@ -399,7 +399,7 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 	float step = 0.8f * (density == 1 ? 0.0f : 1.0f / float(density - 1));
 
 	const Entity *target = const_cast<World *>(this)->refEntity(target_ref);
-	if(!target)
+	if(!target || (target->flags() & Flags::inactive))
 		return false;
 	const FBox &box = target->boundingBox();
 	// An eye at the target's centre or on one of its sample points has nothing to trace (and a

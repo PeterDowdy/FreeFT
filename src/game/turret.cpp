@@ -133,7 +133,7 @@ void Turret::onImpact(DamageType damage_type, float damage, const float3 &force,
 
 bool Turret::canSee(EntityRef target_ref, bool simple_test) {
 	const Entity *target = refEntity(target_ref);
-	if(!target || isDead())
+	if(!target || isDead() || (target->flags() & Flags::inactive))
 		return false;
 
 	const FBox &box = boundingBox();

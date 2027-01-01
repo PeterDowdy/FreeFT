@@ -770,7 +770,7 @@ int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int h
 	const Item &item = m_inventory.handItem(hand);
 	RetailAttackState st;
 	if(const Actor *atarget = dynamic_cast<const Actor *>(&target))
-		st.target_alive = !atarget->isDead() && !atarget->isDying();
+		st.target_alive = !atarget->isDead() && !atarget->isDying() && !(atarget->flags() & Flags::inactive);
 	st.target_is_self = &target == this;
 	// attacker+0x193: the vehicle the unit rides counts as the unit itself. FreeFT's squad
 	// vehicle has no entity; its passengers stand in for it (vehicleTargetOf)

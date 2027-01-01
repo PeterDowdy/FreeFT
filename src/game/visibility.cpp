@@ -116,7 +116,8 @@ void WorldViewer::update(double time_diff) {
 			Entity *entity = m_world->refEntity(n);
 			VisEntity &vis_entity = m_entities[n];
 			vis_entity.ref = entity ? entity->ref() : EntityRef();
-			vis_entity.mode = entity ? VisEntity::visible : VisEntity::invisible;
+			vis_entity.mode = entity && !(entity->flags() & Flags::inactive) ?
+								  VisEntity::visible : VisEntity::invisible;
 			vis_entity.sensed = false;
 			vis_entity.occluder_id = -1;
 		}
@@ -153,7 +154,7 @@ void WorldViewer::update(double time_diff) {
 		Entity *entity = m_world->refEntity(n);
 		VisEntity &vis_entity = m_entities[n];
 
-		if(!entity) {
+		if(!entity || (entity->flags() & Flags::inactive)) {
 			vis_entity = VisEntity();
 			continue;
 		}

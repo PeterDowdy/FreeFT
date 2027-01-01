@@ -34,7 +34,6 @@
 #include "game/turret.h"
 #include "game/vehicle.h"
 #include "game/visibility.h"
-#include "game/retail_visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
 #include "game/combat_text.h"
@@ -1874,9 +1873,6 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 	// (FreeFT opened its class panel here on a net client; retail starts with RECRUITS, mp12)
 
 	if(singlePlayerMode()) {
-		m_fow_enabled = true;
-		initFogOfWar();
-		updateFogOfWar();
 		loadLocaleStrings();
 		Str map_name = m_world->mapName();
 		// A loaded save continues the mission: no briefing
@@ -3843,140 +3839,6 @@ void Controller::stopMusicOverlay(float blend_out) {
 	}
 }
 
-void Controller::initFogOfWar() {
-	if(!m_world)
-		return;
-	int2 dims = m_world->tileMap().dimensions();
-	if(dims.x <= 0 || dims.y <= 0) {
-		m_fow_w = 0;
-		m_fow_h = 0;
-		m_fow_grid.clear();
-		return;
-	}
-	m_fow_w = clamp(int(std::ceil(float(dims.x) / s_fow_cell_size)), 1, 512);
-	m_fow_h = clamp(int(std::ceil(float(dims.y) / s_fow_cell_size)), 1, 512);
-	m_fow_grid.assign(size_t(m_fow_w) * size_t(m_fow_h), uint8_t(0));
-	m_fow_accum = 1.0;
-}
-
-void Controller::updateFogOfWar() {
-	if(!m_fow_enabled || !m_world)
-		return;
-	if(m_fow_grid.empty()) {
-		initFogOfWar();
-		if(m_fow_grid.empty())
-			return;
-	}
-
-	for(uint8_t &cell : m_fow_grid)
-		if(cell == 2)
-			cell = 1;
-
-	auto revealFromActor = [&](const Actor *a) {
-		if(!a || a->isDead())
-			return;
-		const FBox box = a->boundingBox();
-		float3 pos = asXZY(box.center().xz(), box.y());
-		m_fow_ground_y = pos.y;
-		// Approximate terrain discovery with the retail perception sphere. A
-		// direct sighting beyond it is handled separately at composition time.
-		auto [center, radius] = retailSightSphere(pos, a->dir(), a->currentPerception(), false);
-		float radius_sq = radius * radius;
-		float3 eye = retailSightPoint(box);
-		float target_y = eye.y;
-
-		int pc_cx = clamp(int(std::floor(pos.x / s_fow_cell_size)), 0, m_fow_w - 1);
-		int pc_cz = clamp(int(std::floor(pos.z / s_fow_cell_size)), 0, m_fow_h - 1);
-		for(int cz = max(0, pc_cz - 2); cz <= min(m_fow_h - 1, pc_cz + 2); cz++) {
-			for(int cx = max(0, pc_cx - 2); cx <= min(m_fow_w - 1, pc_cx + 2); cx++)
-				m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)] = 2;
-		}
-
-		int min_cx = clamp(int(std::floor((center.x - radius) / s_fow_cell_size)), 0, m_fow_w - 1);
-		int max_cx = clamp(int(std::floor((center.x + radius) / s_fow_cell_size)), 0, m_fow_w - 1);
-		int min_cz = clamp(int(std::floor((center.z - radius) / s_fow_cell_size)), 0, m_fow_h - 1);
-		int max_cz = clamp(int(std::floor((center.z + radius) / s_fow_cell_size)), 0, m_fow_h - 1);
-
-		for(int cz = min_cz; cz <= max_cz; cz++) {
-			float wz = (float(cz) + 0.5f) * s_fow_cell_size;
-			float dz = wz - center.z;
-			float dz2 = dz * dz;
-			for(int cx = min_cx; cx <= max_cx; cx++) {
-				uint8_t &cell = m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
-				if(cell == 2)
-					continue;
-				float wx = (float(cx) + 0.5f) * s_fow_cell_size;
-				float dx = wx - center.x;
-				float dist_sq = dx * dx + dz2;
-				if(dist_sq > radius_sq)
-					continue;
-				float3 target(wx, target_y, wz);
-				float3 ray_start = eye;
-				bool blocked = false;
-				for(int step = 0; step < 4; step++) {
-					Intersection hit = m_world->trace(
-						Segment3F(ray_start, target), {Flags::wall_tile | Flags::door, a->ref()});
-					if(hit.empty())
-						break;
-					const Door *door = m_world->refEntity<Door>(hit);
-					if(door && door->isOpened()) {
-						float3 dir = target - ray_start;
-						float seg_len = length(dir);
-						if(seg_len <= 0.6f || hit.distance() + 0.6f >= seg_len)
-							break;
-						ray_start = ray_start + (dir / seg_len) * (hit.distance() + 0.6f);
-						continue;
-					}
-					blocked = true;
-					break;
-				}
-				if(!blocked)
-					cell = 2;
-			}
-		}
-	};
-
-	if(auto *sp = singlePlayerMode()) {
-		for(int i = 0; i < sp->pcCount(); i++) {
-			const PlayableCharacter *member = sp->pcAt(i);
-			const Actor *a = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-			if(!a || a->isDead())
-				continue;
-			revealFromActor(a);
-		}
-	} else if(const Actor *a = getActor()) {
-		revealFromActor(a);
-	}
-
-	// 1-pass border expansion so interior walls bordering visible rooms show cleanly
-	// without FoW quads clipping characters standing next to them.
-	vector<uint8_t> prev_grid = m_fow_grid;
-	for(int cz = 0; cz < m_fow_h; cz++) {
-		for(int cx = 0; cx < m_fow_w; cx++) {
-			size_t idx = size_t(cz) * size_t(m_fow_w) + size_t(cx);
-			if(prev_grid[idx] == 2)
-				continue;
-			bool adj_visible = false;
-			for(int dz = -1; dz <= 1 && !adj_visible; dz++) {
-				int nz = cz + dz;
-				if(nz < 0 || nz >= m_fow_h)
-					continue;
-				for(int dx = -1; dx <= 1; dx++) {
-					int nx = cx + dx;
-					if(nx < 0 || nx >= m_fow_w)
-						continue;
-					if(prev_grid[size_t(nz) * size_t(m_fow_w) + size_t(nx)] == 2) {
-						adj_visible = true;
-						break;
-					}
-				}
-			}
-			if(adj_visible)
-				m_fow_grid[idx] = 2;
-		}
-	}
-}
-
 void Controller::tryPlayBriefingVoiceover(Str map_name) {
 	stopVoiceover();
 	string path = findBriefingVoiceoverPath(map_name);
@@ -5678,14 +5540,6 @@ void Controller::update(double time_diff) {
 
 	updateBackgroundMusic(time_diff);
 
-	if(m_fow_enabled) {
-		m_fow_accum += time_diff;
-		if(m_fow_accum >= 0.2) {
-			m_fow_accum = 0.0;
-			updateFogOfWar();
-		}
-	}
-
 	// Live keybind reload when updated in HudOptions
 	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
 		m_keybind_revision = rev;
@@ -6590,7 +6444,6 @@ void Controller::drawScene(Canvas2D &canvas) const {
 
 	scene_renderer.render(canvas);
 	drawLightingOverlay(canvas);
-	drawFogOfWar(canvas);
 }
 
 void Controller::drawHudLayers(Canvas2D &canvas, IRect viewport) const {
@@ -6614,12 +6467,9 @@ void Controller::drawHudLayers(Canvas2D &canvas, IRect viewport) const {
 	drawCursorIndicator(canvas);
 
 	if(m_video_player.isPlaying()) {
+		// Leave the scene visible until a decoded frame is ready. The video
+		// draws its own black backdrop once it has a frame to present.
 		float2 vp_size = float2(viewport.size());
-		// Blended: the default material draws alpha colours opaque
-		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.94f));
-		canvas.setMaterial({});
-
 		float avail_w = max(160.0f, vp_size.x - 48.0f);
 		float avail_h = max(120.0f, vp_size.y - 72.0f);
 		float aspect = 4.0f / 3.0f;
@@ -7853,118 +7703,6 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 	}
 }
 
-void Controller::drawFogOfWar(Canvas2D &canvas) const {
-	if(!m_fow_enabled || m_fow_grid.empty() || m_fow_w <= 0 || m_fow_h <= 0)
-		return;
-
-	int2 vp_i = canvas.viewport().size();
-	float2 vp_size = float2(vp_i);
-
-	// Project 4 viewport corners (zoom-aware, compensating for ground height gy) to world XZ plane
-	float gy = m_fow_ground_y;
-	float2 gy_off(0.0f, 7.0f * gy);
-	float2 wc[4] = {
-		screenToWorld(float2(mouseToWorldScreen(int2(0, 0))) + gy_off),
-		screenToWorld(float2(mouseToWorldScreen(int2(vp_i.x, 0))) + gy_off),
-		screenToWorld(float2(mouseToWorldScreen(int2(0, vp_i.y))) + gy_off),
-		screenToWorld(float2(mouseToWorldScreen(int2(vp_i.x, vp_i.y))) + gy_off),
-	};
-	float min_wx = min(min(wc[0].x, wc[1].x), min(wc[2].x, wc[3].x)) - s_fow_cell_size * 4.0f;
-	float max_wx = max(max(wc[0].x, wc[1].x), max(wc[2].x, wc[3].x)) + s_fow_cell_size * 4.0f;
-	float min_wz = min(min(wc[0].y, wc[1].y), min(wc[2].y, wc[3].y)) - s_fow_cell_size * 4.0f;
-	float max_wz = max(max(wc[0].y, wc[1].y), max(wc[2].y, wc[3].y)) + s_fow_cell_size * 4.0f;
-
-	int cx0 = clamp(int(std::floor(min_wx / s_fow_cell_size)), 0, m_fow_w - 1);
-	int cx1 = clamp(int(std::floor(max_wx / s_fow_cell_size)), 0, m_fow_w - 1);
-	int cz0 = clamp(int(std::floor(min_wz / s_fow_cell_size)), 0, m_fow_h - 1);
-	int cz1 = clamp(int(std::floor(max_wz / s_fow_cell_size)), 0, m_fow_h - 1);
-	if(cx0 > cx1 || cz0 > cz1)
-		return;
-
-	vector<float2> quad_verts;
-	vector<IColor> quad_colors;
-	int approx_cells = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
-	quad_verts.reserve(size_t(min(approx_cells, 4096)) * 4);
-	quad_colors.reserve(size_t(min(approx_cells, 4096)) * 4);
-
-	// Fog is composited after the scene. Keep the projected body of a directly
-	// seen unit clear, including its head on higher ground. This transient
-	// mask neither explores terrain nor draws the unit over an occluding wall.
-	const int stride = cx1 - cx0 + 3;
-	vector<uint8_t> visible_body(stride * (cz1 - cz0 + 3), 0);
-	auto bodyCell = [&](int x, int z) { return (z - cz0 + 1) * stride + x - cx0 + 1; };
-	auto project = [&](float3 point) {
-		return screenToWorld(worldToScreen(point) + gy_off) / s_fow_cell_size;
-	};
-	for(int n = 0; n < m_world->entityCount(); ++n) {
-		const auto *unit = m_world->refEntity<ThinkingEntity>(n);
-		if(!unit || unit->isDead() || !m_viewer.hasDirectSight(unit->ref()))
-			continue;
-		FBox box = unit->boundingBox();
-		float2 feet = project(asXZY(box.center().xz(), box.y()));
-		float2 head = project(asXZY(box.center().xz(), box.ey()));
-		float2 lo = vmin(feet, head), hi = vmax(feet, head);
-		for(int z = max(cz0 - 1, int(lo.y) - 1); z <= min(cz1 + 1, int(hi.y) + 1); ++z)
-			for(int x = max(cx0 - 1, int(lo.x) - 1); x <= min(cx1 + 1, int(hi.x) + 1); ++x)
-				visible_body[bodyCell(x, z)] = 1;
-	}
-	auto cellAlpha = [&](int x, int z) -> int {
-		if(visible_body[bodyCell(x, z)])
-			return 0;
-		if(x < 0 || z < 0 || x >= m_fow_w || z >= m_fow_h)
-			return 255;
-		uint8_t st = m_fow_grid[size_t(z) * size_t(m_fow_w) + size_t(x)];
-		return st == 2 ? 0 : (st == 1 ? 110 : 255);
-	};
-	auto cornerAlpha = [&](int gx, int gz) -> int {
-		int sum = cellAlpha(gx - 1, gz - 1) + cellAlpha(gx, gz - 1) +
-				  cellAlpha(gx - 1, gz) + cellAlpha(gx, gz);
-		return sum / 4;
-	};
-
-	for(int cz = cz0; cz <= cz1; cz++) {
-		float z0 = float(cz) * s_fow_cell_size;
-		float z1 = z0 + s_fow_cell_size;
-		for(int cx = cx0; cx <= cx1; cx++) {
-			int a0 = cornerAlpha(cx, cz);
-			int a1 = cornerAlpha(cx + 1, cz);
-			int a2 = cornerAlpha(cx + 1, cz + 1);
-			int a3 = cornerAlpha(cx, cz + 1);
-			if(a0 == 0 && a1 == 0 && a2 == 0 && a3 == 0)
-				continue;
-
-			float x0 = float(cx) * s_fow_cell_size;
-			float x1 = x0 + s_fow_cell_size;
-			float2 p0 = worldToViewport(float3(x0, gy, z0));
-			float2 p1 = worldToViewport(float3(x1, gy, z0));
-			float2 p2 = worldToViewport(float3(x1, gy, z1));
-			float2 p3 = worldToViewport(float3(x0, gy, z1));
-
-			float sx_min = min(min(p0.x, p1.x), min(p2.x, p3.x));
-			float sx_max = max(max(p0.x, p1.x), max(p2.x, p3.x));
-			float sy_min = min(min(p0.y, p1.y), min(p2.y, p3.y));
-			float sy_max = max(max(p0.y, p1.y), max(p2.y, p3.y));
-			if(sx_max < 0.0f || sx_min > vp_size.x || sy_max < 0.0f || sy_min > vp_size.y)
-				continue;
-
-			quad_verts.push_back(p0);
-			quad_verts.push_back(p1);
-			quad_verts.push_back(p2);
-			quad_verts.push_back(p3);
-			quad_colors.push_back(IColor(0, 0, 0, a0));
-			quad_colors.push_back(IColor(0, 0, 0, a1));
-			quad_colors.push_back(IColor(0, 0, 0, a2));
-			quad_colors.push_back(IColor(0, 0, 0, a3));
-		}
-	}
-
-	if(!quad_verts.empty()) {
-		canvas.setMaterial({{}, ColorId::white, SimpleBlendingMode::normal});
-		canvas.addQuads(quad_verts, {}, quad_colors);
-		canvas.setMaterial({});
-	}
-}
-
 void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	if(!sp || !sp->isDebriefPending())
@@ -8484,51 +8222,22 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 						return float2(map_box.x() + nx * map_box.width(),
 									  map_box.y() + nz * map_box.height());
 					};
-					// Draw explored FoW terrain cells
-					if(m_fow_enabled && !m_fow_grid.empty() && m_fow_w > 0 && m_fow_h > 0) {
-						float cw = map_box.width() / float(m_fow_w);
-						float ch = map_box.height() / float(m_fow_h);
-						for(int cz = 0; cz < m_fow_h; cz++) {
-							for(int cx = 0; cx < m_fow_w; cx++) {
-								uint8_t st = m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
-								if(st == 0)
-									continue;
-								FRect cell(map_box.x() + cx * cw, map_box.y() + cz * ch,
-										   map_box.x() + (cx + 1) * cw + 0.5f,
-										   map_box.y() + (cz + 1) * ch + 0.5f);
-								canvas.addFilledRect(cell, st == 2 ? FColor(0.08f, 0.30f, 0.10f, 0.85f) :
-																	 FColor(0.04f, 0.16f, 0.05f, 0.75f));
-							}
-						}
-					}
-					auto fowAt = [&](float wx, float wz) -> uint8_t {
-						if(!m_fow_enabled || m_fow_grid.empty() || m_fow_w <= 0 || m_fow_h <= 0)
-							return 2;
-						int cx = clamp(int(std::floor(wx / s_fow_cell_size)), 0, m_fow_w - 1);
-						int cz = clamp(int(std::floor(wz / s_fow_cell_size)), 0, m_fow_h - 1);
-						return m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
-					};
-					// Wall tiles in explored terrain
 					int tcount = m_world->tileCount();
 					for(int i = 0; i < tcount; i++) {
 						const auto *desc = m_world->refTileDesc(i);
 						if(!desc || !desc->ptr || !(desc->flags & Flags::wall_tile))
 							continue;
 						float3 c = desc->bbox.center();
-						if(fowAt(c.x, c.z) == 0)
-							continue;
 						float2 pt = toMap(c.x, c.z);
 						canvas.addFilledRect(FRect(pt - float2(1.0f, 1.0f), pt + float2(1.5f, 1.5f)),
 											 FColor(0.22f, 0.85f, 0.28f, 0.88f));
 					}
-					// Exit & Objective markers + Actors (masked by FoW for non-squad markers)
+					// Exit and objective markers, squad members, and visible contacts
 					for(int n = 0; n < m_world->entityCount(); n++) {
 						if(const Trigger *trig = m_world->refEntity<Trigger>(n);
 						   trig && trig->isActive()) {
 							auto cid = trig->classId();
 							float3 tc = trig->boundingBox().center();
-							if(fowAt(tc.x, tc.z) == 0)
-								continue;
 							if(cid == TriggerClassId::exit_zone) {
 								float2 pt = toMap(tc.x, tc.z);
 								canvas.addFilledRect(
