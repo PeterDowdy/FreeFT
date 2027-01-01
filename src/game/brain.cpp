@@ -290,8 +290,7 @@ bool ActorBrain::sendMove(const Actor &actor, const float3 &dest, bool run, bool
 		if(!sp || !(sp->enemyTurnAP(m_entity_ref) > 0.0f))
 			return false;
 	}
-	m_world->sendOrder(new MoveOrder((int3)dest, run), m_entity_ref);
-	return true;
+	return m_world->sendOrder(new MoveOrder((int3)dest, run), m_entity_ref);
 }
 
 // 0x518710: run 20 tiles (else 10) along a random one of the facing's four axes
@@ -1563,49 +1562,48 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 	m_hold_fire_until = -1.0;
 
 	if(weapon.hasRangedAttack()) {
-		// fire mode left by the weapon evaluation (0x520ac0)
-		auto mode = m_burst && (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
-																			  Maybe<AttackMode>();
+		bool burst = m_burst && (weapon.attackModes() & AttackMode::burst);
+		auto mode = actor.validateAttackMode(burst ? Maybe<AttackMode>(AttackMode::burst) : none);
+		if(!mode)
+			return;
 		float dist = distance(actor.boundingBox(), target->boundingBox());
-		float range = weapon.range(mode ? *mode : AttackMode::single);
-		float chance = actor.estimateHitChance(weapon, target);
-		// 0x51aeb4: a unit that dodged, has no line of fire and under 10 % to hit waits 1.5 s
-		// (not with Tactic Advance)
-		if(aiAttackHoldsFire(m_dodged, can_see, int(chance * 100.0f), m_tactic)) {
+		float range = weapon.range(*mode);
+		int chance = int(std::lround(actor.retailHitChance(weapon, target, *mode == AttackMode::burst,
+														0) * 100.0f));
+		RetailAttackCheck check;
+		if(budgeted)
+			check.ap = sp->enemyTurnAP(m_entity_ref);
+		int check_flags = actor.retailAttackFlags(mode, *target, -1, check);
+		bool clear_shot = !(check_flags & attack_blocked);
+		auto move = aiAttackMoveFlags(m_tactic, range / world_units_per_retail_tile,
+									  dist / world_units_per_retail_tile, check_flags,
+									  can_see && clear_shot,
+									  chance, m_reposition, frand());
+		if(move != AIAttackMove::fire && attackMove(actor, *target, move, budgeted)) {
+			m_reposition = false;
+			return;
+		}
+		// Retail 0x51aeb4 uses the attack check's blocked flag, even if the unit sees its target.
+		if(aiAttackHoldsFire(m_dodged, clear_shot, chance, m_tactic)) {
 			m_reposition = false;
 			m_hold_fire_until = now() + ai_hold_fire_seconds;
 			return;
 		}
-		// 0x51a8b2: the attack check 0x6115f0 (0x610d20 flags; line of fire is `can_see`)
-		int check_flags = actor.retailAttackFlags(mode, *target);
-		auto move = aiAttackMoveFlags(m_tactic, range / world_units_per_retail_tile,
-									  dist / world_units_per_retail_tile, check_flags, can_see,
-									  int(chance * 100.0f), m_reposition, frand());
-		if(move != AIAttackMove::fire && attackMove(actor, *target, move, range, budgeted)) {
-			m_reposition = false;
+		if(budgeted && *mode == AttackMode::burst && (check_flags & attack_bad_ap) &&
+		   (weapon.attackModes() & AttackMode::single)) {
+			mode = AttackMode::single;
+			check_flags = actor.retailAttackFlags(mode, *target, -1, check);
+		}
+		// At 0x51b061 the AI attempts the attack after movement. The 30% cutoff above only
+		// affects movement choice. Range, line of fire, ammunition and AP decide if it can fire.
+		if(!can_see || check_flags)
 			return;
-		}
-		if(can_see && chance > 0.3f) {
-			// Retail per-mode AP costs (catalogue row 15)
-			float atk_cost = float(sp ? sp->weaponAPCost(&actor, mode ? *mode : AttackMode::single, 0) : 4);
-			float single_cost = float(sp ? sp->weaponAPCost(&actor, AttackMode::single, 0) : 4);
-			if(budgeted) {
-				if(!sp->consumeEnemyTurnAP(m_entity_ref, atk_cost)) {
-					if(mode && *mode == AttackMode::burst &&
-					   (weapon.attackModes() & AttackMode::single) &&
-					   sp->consumeEnemyTurnAP(m_entity_ref, single_cost)) {
-						mode = Maybe<AttackMode>();
-					} else {
-						return;
-					}
-				}
-			}
-			m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
-			// 0x51ae2b: after every shot the unit wants to reposition with 80 %
+		if(budgeted &&
+		   !sp->consumeEnemyTurnAP(m_entity_ref, float(sp->weaponAPCost(&actor, *mode, 0))))
+			return;
+		if(m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref))
+			// 0x51b074: a successful attack requests a reposition with 80 % probability.
 			m_reposition = frand() < 0.8f;
-		} else {
-			sendBudgetedTrack(actor, *target, 10.0f, budgeted);
-		}
 		return;
 	}
 	// Short-range weapons (range < 5 tiles): mode 1, walk to the target and hit it
@@ -1625,17 +1623,12 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 }
 
 // Attack movement (0x515130 with the direction of 0x516310 and the cover search 0x515990)
-bool ActorBrain::attackMove(Actor &actor, const Actor &target, AIAttackMove mode, float range,
-							bool budgeted) {
+bool ActorBrain::attackMove(Actor &actor, const Actor &target, AIAttackMove mode, bool budgeted) {
 	using M = AIAttackMove;
-	float dist_units = distance(actor.boundingBox(), target.boundingBox());
-	float dist = dist_units / world_units_per_retail_tile;
-	float range_tiles = range / world_units_per_retail_tile;
-	// Out of range: approaching moves (and short-range weapons) walk to the target
-	if(dist_units > range && (mode == M::approach || mode == M::advance_cover || range_tiles < 5.0f)) {
-		sendBudgetedTrack(actor, target, 10.0f, budgeted);
+	// Finish the current movement step instead of replacing its path at every AI update.
+	if(actor.currentOrder() == OrderTypeId::move)
 		return true;
-	}
+	float dist = distance(actor.boundingBox(), target.boundingBox()) / world_units_per_retail_tile;
 	float step = aiAttackStepTiles(mode, dist);
 	if(!(step > 0.0f))
 		return false;

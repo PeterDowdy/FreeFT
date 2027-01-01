@@ -3629,6 +3629,94 @@ int testFin24AITurn(const string &map_name) {
 	return failures;
 }
 
+// A poor but legal shot still fires when the tactic leaves a converted raider in place.
+static int testRetailRangedAI(const string &map_name) {
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	auto run = [&]() -> bool {
+		World world(map_name, World::Mode::single_player);
+		world.assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab1", "male"));
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world.gameMode());
+		Actor *target = sp && sp->pcAt(0) ? world.refEntity<Actor>(sp->pcAt(0)->entityRef()) : nullptr;
+		if(!target)
+			return false;
+		target->setMaxHitPoints(500);
+		target->setHitPoints(500);
+		Actor *shooter = nullptr;
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *candidate = world.refEntity<Actor>(n);
+			if(!candidate || !candidate->AI() || candidate->isDormant() ||
+			   !world.factionsHostile(candidate->factionId(), target->factionId()))
+				continue;
+			int tactic;
+			bool cover, sneak, sleep;
+			candidate->retailBaseAI(tactic, cover, sneak, sleep);
+			if(tactic == int(AITactic::hold) && !sleep && candidate->inventory().weapon().hasRangedAttack()) {
+				shooter = candidate;
+				break;
+			}
+		}
+		if(!shooter)
+			return false;
+		for(int n = 0; n < world.entityCount(); n++)
+			if(Entity *e = world.refEntity(n); e && e != shooter && e != target &&
+			   (dynamic_cast<Actor *>(e) || dynamic_cast<Turret *>(e)))
+				world.removeEntity(e->ref());
+		auto *brain = static_cast<ActorBrain *>(shooter->AI());
+		brain->setMoveState("Stationary", "");
+		brain->setMovePriority(9);
+		auto &inv = const_cast<ActorInventory &>(shooter->inventory());
+		Weapon weapon = inv.weapon();
+		if(weapon.needAmmo() && inv.ammo().count == 0) {
+			int entry = inv.findAmmo(weapon);
+			if(entry < 0 || !inv.equip(entry, 1))
+				return false;
+		}
+		auto mode = shooter->validateAttackMode(none);
+		if(!mode)
+			return false;
+		const NaviMap *nav = world.naviMap(shooter->ref());
+		const int3 start = int3(target->pos());
+		float chance = 0.0f;
+		for(int q = 0; nav && q < nav->quadCount(); q++) {
+			const auto &quad = (*nav)[q];
+			int3 pos(quad.rect.center().x, (int)quad.min_height, quad.rect.center().y);
+			float range = distance(float3(pos), float3(start));
+			if(quad.is_disabled || range < 24.0f || range > 76.0f || !nav->isReachable(start, pos))
+				continue;
+			shooter->setPos(float3(pos));
+			shooter->setDir(normalize((target->pos() - shooter->pos()).xz()));
+			if(!shooter->canSee(target->ref()) || shooter->retailAttackFlags(mode, *target))
+				continue;
+			target->setBonusAC(0);
+			chance = shooter->retailHitChance(weapon, target, false, 0);
+			if(chance > 0.25f)
+				target->setBonusAC(int(std::ceil(chance * 100.0f)) - 22);
+			chance = shooter->retailHitChance(weapon, target, false, 0);
+			if(chance > 0.0f && chance < 0.30f)
+				break;
+			chance = 0.0f;
+		}
+		if(chance == 0.0f) {
+			printf("  No clear 1–29%% shot found for the stationary raider\n");
+			return false;
+		}
+		float3 before = shooter->pos();
+		int rounds = inv.ammo().count;
+		for(int i = 0; i < 60 * 8 && inv.ammo().count >= rounds; ++i)
+			world.simulate(1.0 / 60.0);
+		bool fired = inv.ammo().count < rounds;
+		bool held = distance(shooter->pos(), before) < 1.0f;
+		printf("  Stationary raider, %.0f%% shot: %s, ammo %d -> %d\n", chance * 100.0f,
+			   held ? "held position" : "moved", rounds, inv.ammo().count);
+		return fired && held;
+	};
+	bool passed = run();
+	state = saved_state;
+	return passed ? 0 : 1;
+}
+
 // fin24: a ladder climb pays each step at the climbing rate (0x55ba20 factor 1.0: 1 AP per
 // tile) and stops where the AP run out; the unit hangs there (Climb) and its next move climbs
 // on up or down (LadderMap::hangingPath).
@@ -5718,6 +5806,7 @@ int main(int argc, char **argv) {
 			failures += testFin21AttackCommand(argv[a + 1]);
 			failures += testFin22MoveReserve(argv[a + 1]);
 			failures += testFin24AITurn(argv[a + 1]);
+			failures += testRetailRangedAI(argv[a + 1]);
 			failures += testFin28CommandedTarget(argv[a + 1]);
 			failures += testMp29OverwatchSave(argv[a + 1]);
 			printf("%d failures\n", failures);
