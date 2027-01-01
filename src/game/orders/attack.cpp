@@ -225,7 +225,9 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		if(tooCloseFor(weapon, mode, target_box.center()))
 			return failOrder();
 
-		if(dist > max_range * 0.9f && order.m_target) {
+		// Converted NPCs use the same full range here as their attack validator.
+		float approach_range = m_ai && retailPlayer() >= 0 ? max_range + big_epsilon : max_range * 0.9f;
+		if(dist > approach_range && order.m_target) {
 			if(order.m_is_followup) {
 				if(order.m_player_command)
 					commandAttackRefused(order, "CombatFailBadRange", "Target out of range.");

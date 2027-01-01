@@ -272,8 +272,7 @@ class ActorBrain : public Brain {
 	float m_reaction_ap = 0.0f;
 	void reactionFire(Actor &actor);
 	// Attack movement 0x515130: true when a move was started
-	bool attackMove(Actor &actor, const Actor &target, AIAttackMove mode, float range_tiles,
-					bool budgeted);
+	bool attackMove(Actor &actor, const Actor &target, AIAttackMove mode, bool budgeted);
 	bool dodge(Actor &actor);
 	bool sendMove(const Actor &actor, const float3 &dest, bool run, bool budgeted);
 	double now() const { return m_world->currentTime(); }
