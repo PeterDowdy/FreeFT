@@ -85,7 +85,6 @@ class Controller {
 	void drawEnemyTurnBanner(Canvas2D &) const;
 	void drawWorldOverlays(Canvas2D &) const;
 	void drawLightingOverlay(Canvas2D &) const;
-	void drawFogOfWar(Canvas2D &) const;
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawDebriefModal(Canvas2D &) const;
 	void drawMissionFailedModal(Canvas2D &) const;
@@ -192,8 +191,6 @@ class Controller {
 	mutable string m_battle_track; // MX_BA_* stem latched for the current combat
 	void stopBackgroundMusic(float blend_out = 0.8f);
 	void stopMusicOverlay(float blend_out);
-	void initFogOfWar();
-	void updateFogOfWar();
 	bool playMovie(const string &movie_name, bool scripted = false);
 	void advanceMovieQueue();
 	vector<string> archiveMovies() const;
@@ -452,13 +449,6 @@ class Controller {
 	VideoPlayer m_video_player;
 
 	// Fog of War coarse grid (0 = unexplored, 1 = explored, 2 = visible)
-	static constexpr float s_fow_cell_size = 3.0f;
-	bool m_fow_enabled = false;
-	int m_fow_w = 0;
-	int m_fow_h = 0;
-	float m_fow_ground_y = 0.0f;
-	double m_fow_accum = 1.0;
-	vector<uint8_t> m_fow_grid;
 	PVImageView m_world_map_tex;
 	PVImageView m_world_terrain_tex;
 

@@ -2167,7 +2167,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	bool is_mission = startsWithIgnoreCase(map_name, "mission");
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Actor *actor = m_world.refEntity<Actor>(n);
-		if(!actor || actor->isDead() || actor->isDying())
+		if(!actor || actor->isDead() || actor->isDying() || (actor->flags() & Flags::inactive))
 			continue;
 		if(actor->factionId() > 0)
 			m_initial_enemies++;
@@ -8048,6 +8048,18 @@ int SinglePlayerMode::applyWorldDelta() {
 		m_trigger_vm.deserializeState(delta.trigger_vm_state);
 		// Team alignment / Change Team made before the save (the world is rebuilt from the map)
 		m_trigger_vm.reapplyTeamChanges(m_world, this);
+		// Restore scripted activation after rebuilding the map's authored slots.
+		for(int n = 0; n < m_world.entityCount(); ++n) {
+			auto *actor = m_world.refEntity<Actor>(n);
+			if(!actor || actor->isDead())
+				continue;
+			if(const auto *move = m_trigger_vm.aiMoveStateOf(*actor)) {
+				if(move->type == "Deactivate")
+					actor->deactivate();
+				else if(actor->dormancy() == Actor::Dormancy::deactivated)
+					actor->wakeUp();
+			}
+		}
 	}
 
 	if(delta.vehicle_active) {

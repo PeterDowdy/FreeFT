@@ -1578,6 +1578,42 @@ int testRetailTeams(const string &map_name) {
 			  "Raiders are hostile to the squad");
 	}
 
+	if(map_name == "mission01.xml") {
+		auto *observer = world->refEntity<Actor>(sp->pcAt(0)->entityRef());
+		WorldViewer viewer(world, observer->ref());
+		viewer.setSeeAll(true);
+		viewer.update(1.0);
+		int count = 0;
+		Actor *first = nullptr;
+		bool hidden = true;
+		for(int n = 0; n < world->entityCount(); ++n) {
+			auto *guard = world->refEntity<Actor>(n);
+			if(!guard || guard->retailPlayer() != 22)
+				continue;
+			if(!first)
+				first = guard;
+			++count;
+			const auto *spatial = world->refEntityDesc(n);
+			hidden &= guard->dormancy() == Actor::Dormancy::deactivated &&
+					  !viewer.isEntityShown(guard->ref()) && !observer->canSee(guard->ref()) &&
+					  !observer->senses(guard->ref()) &&
+					  !Flags::test(spatial->flags, Flags::actor | Flags::colliding);
+		}
+		check(count == 8 && hidden, "Eight authored sentries are hidden, undetectable and non-colliding");
+		if(first) {
+			TriggerOp activate;
+			activate.name = "Player Move State - Stationary";
+			activate.p1 = "player_22";
+			sp->triggerVM().runAction(activate, *world, *sp);
+			world->simulate(1.0 / 60.0);
+			viewer.update(1.0);
+			check(viewer.isEntityShown(first->ref()) &&
+					  Flags::test(world->refEntityDesc(first->ref().index())->flags,
+								  Flags::actor | Flags::colliding),
+				  "Script activation restores the actor and its collision");
+		}
+	}
+
 	// Retail bug A14 fixed: a squad hit on an AI unit lowers its team's alignment towards the
 	// squad (0x54bb73 -> 0x502200) only when it does damage (retail: every damage event, so a
 	// 0-damage hit made a neutral team hostile for good)
@@ -1955,7 +1991,8 @@ int testFin20AttackCommand(const string &map_name) {
 	Actor *target = nullptr;
 	for(int n = 0; actor && n < world->entityCount(); n++) {
 		Actor *a = world->refEntity<Actor>(n);
-		if(a && a != actor && !a->isDead() && !sp->isValidIndex(sp->findPC(a->ref())) &&
+		if(a && a != actor && !a->isDead() && !(a->flags() & Flags::inactive) &&
+		   !sp->isValidIndex(sp->findPC(a->ref())) &&
 		   (!target || distance(a->pos(), actor->pos()) < distance(target->pos(), actor->pos())))
 			target = a;
 	}
@@ -1971,6 +2008,11 @@ int testFin20AttackCommand(const string &map_name) {
 		actor = world->refEntity<Actor>(ref);
 		target = world->refEntity<Actor>(tref);
 	};
+	// Isolate one actor's movement from the companions at the spawn.
+	for(int p = 1; p < sp->pcCount(); ++p)
+		if(auto *companion = world->refEntity<Actor>(sp->pcAt(p)->entityRef()))
+			companion->deactivate();
+	step(1);
 	// keep the target still and out of the fight
 	target->setFactionId(0);
 	target->setOrder(POrder(new IdleOrder()), true);
@@ -1988,6 +2030,10 @@ int testFin20AttackCommand(const string &map_name) {
 				continue;
 			target->setPos(float3(spot));
 			target->fixPosition();
+			Path route;
+			if(!world->findPath(route, int3(actor->pos()), int3(target->pos()), ref) ||
+			   route.empty())
+				continue;
 			return true;
 		}
 		return false;
@@ -2011,11 +2057,16 @@ int testFin20AttackCommand(const string &map_name) {
 		world->sendOrder(order, ref);
 	};
 	command(false);
-	step(2);
+	for(int tick = 0; tick < 30 && !actor->isAttackApproach(); ++tick)
+		step(1);
 	check(actor->isAttackApproach() && !actor->retailRunFlag(),
 		  "punch, out of reach: one move (walking: run bit 0) with the attack queued");
 	// the target steps 6 tiles further: the move keeps going to where it stood at the click
 	float3 start = actor->pos();
+	// Let the first walking step occur before moving the fixture target.
+	// This also lets the world refresh the target's teleported spatial entry.
+	for(int tick = 0; tick < 60 && actor->isAttackApproach() && actor->pos() == start; ++tick)
+		step(1);
 	check(placeTarget(12.0f), "target moves on to 12 tiles");
 	float3 spot1 = target->pos();
 	for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
@@ -2028,7 +2079,8 @@ int testFin20AttackCommand(const string &map_name) {
 				 d0, d1, distance(start, actor->pos())));
 	// a running command sets the run flag (0x55d808 via the command's run bit)
 	command(true);
-	step(2);
+	for(int tick = 0; tick < 30 && !actor->isAttackApproach(); ++tick)
+		step(1);
 	bool can_run = actor->proto().simpleAnimId(Action::run, actor->stance()) != -1;
 	check(actor->isAttackApproach() && actor->retailRunFlag() == can_run,
 		  "run bit 1: the approach runs (when the unit can run)");

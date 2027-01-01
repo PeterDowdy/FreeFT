@@ -113,6 +113,8 @@ namespace Flags {
 		visible = 0x01000000,
 		occluding = 0x02000000,
 		colliding = 0x04000000,
+		// Keep the slot for scripts while excluding inactive actors from spatial queries.
+		inactive = 0x08000000,
 	};
 
 	inline constexpr Type operator|(Type a, Type b) { return (Type)((unsigned)a | (unsigned)b); }
@@ -120,7 +122,7 @@ namespace Flags {
 	inline constexpr Type operator~(Type a) { return (Type)(~(unsigned)a); }
 
 	inline constexpr bool test(unsigned object_flags, Type test) {
-		return (object_flags & test & 0xffffff) &&
+		return !(object_flags & inactive) && (object_flags & test & 0xffffff) &&
 			   ((object_flags & test & 0xff000000) == (test & 0xff000000));
 	}
 

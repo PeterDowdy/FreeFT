@@ -72,6 +72,11 @@ void EntityMap::updateOccluderId(int object_id) {
 	object.occluder_id = best_occluder_id;
 }
 
+static FlagsType spatialFlags(const Entity &entity) {
+	auto flags = entity.flags();
+	return flags & Flags::inactive ? FlagsType(0) : flags | Flags::visible;
+}
+
 int EntityMap::add(Dynamic<Entity> &&ptr, int index) {
 	DASSERT(ptr && index >= -1);
 	if(index == -1)
@@ -79,7 +84,7 @@ int EntityMap::add(Dynamic<Entity> &&ptr, int index) {
 	Entity *entity = ptr.get();
 
 	Grid::add(index, Grid::ObjectDef(entity, entity->boundingBox(), entity->screenRect(),
-									 entity->flags() | Flags::visible));
+									 spatialFlags(*entity)));
 	updateOccluderId(index);
 	ptr.release();
 
@@ -100,7 +105,7 @@ void EntityMap::update(int index) {
 	DASSERT(entity);
 
 	if(Grid::update(index, Grid::ObjectDef(entity, entity->boundingBox(), entity->screenRect(),
-										   entity->flags() | Flags::visible)))
+										   spatialFlags(*entity))))
 		updateOccluderId(index);
 }
 

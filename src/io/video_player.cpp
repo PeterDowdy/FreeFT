@@ -131,12 +131,12 @@ void VideoPlayer::decodeLoop(string bik_path, int target_w, int target_h) {
 	FILE *pipe = nullptr;
 #ifdef _WIN32
 	string cmd = format(
-		"ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 24 - 2>NUL",
+		"ffmpeg -nostdin -v error -threads 1 -filter_threads 1 -i \"%\" -an -threads:v 1 -f rawvideo -pix_fmt rgba -vf scale=%:% -r 24 - 2>NUL",
 		bik_path, target_w, target_h);
 	pipe = _popen(cmd.c_str(), "rb");
 #else
 	string cmd = format(
-		"ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 24 - 2>/dev/null",
+		"ffmpeg -nostdin -v error -threads 1 -filter_threads 1 -i \"%\" -an -threads:v 1 -f rawvideo -pix_fmt rgba -vf scale=%:% -r 24 - 2>/dev/null",
 		bik_path, target_w, target_h);
 	pipe = popen(cmd.c_str(), "r");
 #endif
@@ -291,6 +291,9 @@ void VideoPlayer::update(double time_diff) {
 	}
 
 	if(m_eof.load() && !got_frame) {
+		if(!m_tex_view)
+			fprintf(stderr, "FreeFT: no video frames decoded from %s (check ffmpeg and the movie file)\n",
+					m_path.c_str());
 		close();
 	}
 }
