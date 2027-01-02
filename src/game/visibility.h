@@ -84,10 +84,16 @@ class WorldViewer {
 	bool isMovable(const Entity &entity) const;
 	bool isOccluderVisible(int occluder_id) const;
 	bool isRoofCutawayActive() const;
+	bool isLowCeilingHidden(int tile_index) const;
+	void updateLowCeilings(CSpan<Actor *> spectators, float slice_y);
+	int lowCeilingGroup(int tile_index);
 	void applyOccluderVisibility();
 
 	vector<VisEntity> m_entities;
 	OccluderConfig m_occluder_config;
+	vector<int> m_ceiling_groups;
+	vector<int> m_hidden_ceilings;
+	int m_ceiling_group_count = 0;
 
 	PWorld m_world;
 
