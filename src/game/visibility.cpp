@@ -87,6 +87,75 @@ bool WorldViewer::isRoofCutawayActive() const {
 	return false;
 }
 
+bool WorldViewer::isLowCeilingHidden(int tile_index) const {
+	if(!m_roof_cutaway || m_ceiling_groups.empty())
+		return false;
+	int group = m_ceiling_groups[tile_index];
+	return group >= 0 && std::find(m_hidden_ceilings.begin(), m_hidden_ceilings.end(), group) !=
+							 m_hidden_ceilings.end();
+}
+
+int WorldViewer::lowCeilingGroup(int tile_index) {
+	const TileMap &tiles = m_world->tileMap();
+	if(m_ceiling_groups.empty())
+		m_ceiling_groups.resize(tiles.size(), -1);
+	if(m_ceiling_groups[tile_index] >= 0)
+		return m_ceiling_groups[tile_index];
+
+	int group = m_ceiling_group_count++;
+	m_ceiling_groups[tile_index] = group;
+	vector<int> pending = {tile_index};
+	vector<int> neighbors;
+	while(!pending.empty()) {
+		int current = pending.back();
+		pending.pop_back();
+		const FBox &box = tiles[current].bbox;
+		neighbors.clear();
+		auto around = box.enlarge(float3(0.25f, 0.0f, 0.25f), float3(0.25f, 0.0f, 0.25f));
+		tiles.findAll(neighbors, around, current, Flags::floor_tile | Flags::roof_tile);
+		for(int other : neighbors) {
+			const FBox &next = tiles[other].bbox;
+			if(m_ceiling_groups[other] >= 0 || next.y() != box.y())
+				continue;
+			// Corner contact alone does not join separate roofs.
+			if(min(box.ex(), next.ex()) <= max(box.x(), next.x()) &&
+			   min(box.ez(), next.ez()) <= max(box.z(), next.z()))
+				continue;
+			m_ceiling_groups[other] = group;
+			pending.push_back(other);
+		}
+	}
+	return group;
+}
+
+void WorldViewer::updateLowCeilings(CSpan<Actor *> spectators, float slice_y) {
+	m_hidden_ceilings.clear();
+	const TileMap &tiles = m_world->tileMap();
+	if(!m_roof_cutaway || tiles.occluderMap().size() != 0)
+		return;
+	vector<int> overhead;
+	for(const Actor *actor : spectators) {
+		FBox actor_box = actor->boundingBox();
+		if(actor_box.ey() > slice_y)
+			continue;
+		// Converted maps can use upper floor tiles as ceilings below the usual height cutaway.
+		float3 center = actor_box.center();
+		FBox column(center.x - 0.125f, actor_box.ey(), center.z - 0.125f, center.x + 0.125f,
+					slice_y + 0.125f, center.z + 0.125f);
+		overhead.clear();
+		tiles.findAll(overhead, column, -1, Flags::floor_tile | Flags::roof_tile);
+		int ceiling = -1;
+		for(int tile_index : overhead) {
+			const FBox &box = tiles[tile_index].bbox;
+			if(box.y() >= actor_box.ey() && box.y() <= slice_y &&
+			   (ceiling < 0 || box.y() < tiles[ceiling].bbox.y()))
+				ceiling = tile_index;
+		}
+		if(ceiling >= 0)
+			m_hidden_ceilings.push_back(lowCeilingGroup(ceiling));
+	}
+}
+
 void WorldViewer::applyOccluderVisibility() {
 	if(m_hide_occluders) {
 		OccluderConfig hidden_config(m_world->tileMap().occluderMap());
@@ -112,6 +181,7 @@ void WorldViewer::update(double time_diff) {
 		m_entities.resize(m_world->entityCount());
 
 	if(!m_spectator && m_spectators.empty()) {
+		m_hidden_ceilings.clear();
 		for(int n = 0; n < (int)m_entities.size(); n++) {
 			Entity *entity = m_world->refEntity(n);
 			VisEntity &vis_entity = m_entities[n];
@@ -139,8 +209,10 @@ void WorldViewer::update(double time_diff) {
 		if(Actor *a = m_world->refEntity<Actor>(m_spectator))
 			active_spectators.push_back(a);
 	}
-	if(active_spectators.empty())
+	if(active_spectators.empty()) {
+		m_hidden_ceilings.clear();
 		return;
+	}
 
 	Actor *primary = m_spectator ? m_world->refEntity<Actor>(m_spectator) : nullptr;
 	if(!primary || primary->isDead())
@@ -149,6 +221,7 @@ void WorldViewer::update(double time_diff) {
 	FBox bbox = primary->boundingBox();
 	m_cur_pos = bbox.center();
 	m_eye_pos = asXZY(m_cur_pos.xz(), bbox.y() + bbox.height() * 0.75f);
+	updateLowCeilings(active_spectators, m_cur_pos.y + 14.0f + m_roof_slice_offset);
 
 	for(int n = 0; n < (int)m_entities.size(); n++) {
 		Entity *entity = m_world->refEntity(n);
@@ -344,7 +417,7 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 
 	for(int n = 0; n < inds.size(); n++) {
 		const auto &desc = tile_map[inds[n]];
-		if(apply_cutaway && desc.bbox.y() > cutaway_y)
+		if(isLowCeilingHidden(inds[n]) || (apply_cutaway && desc.bbox.y() > cutaway_y))
 			continue;
 		bool exit_tile = !exit_boxes.empty() && inExitZone(FBox(desc.bbox));
 		desc.ptr->addToRender(renderer, (int3)desc.bbox.min(),
@@ -391,7 +464,7 @@ Intersection WorldViewer::pixelIntersect(const int2 &screen_pos, const FindFilte
 			const auto &desc = tile_map[inds[i]];
 
 			FBox bbox = desc.bbox;
-			if(apply_cutaway && bbox.y() > cutaway_y)
+			if(isLowCeilingHidden(inds[i]) || (apply_cutaway && bbox.y() > cutaway_y))
 				continue;
 
 			if(out.empty() || drawingOrder(bbox, out_bbox) == 1)
